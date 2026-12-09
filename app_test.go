@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
 	"net"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -174,5 +176,67 @@ func TestMultiTunnelConcurrentIsolationAndPortConflict(t *testing.T) {
 	gsFinal := app.DisconnectAll()
 	if gsFinal.RunningCount != 0 {
 		t.Fatalf("expected RunningCount=0 after DisconnectAll, got %d", gsFinal.RunningCount)
+	}
+}
+
+func TestTrayIconEmbeddedAndLifecycleSafety(t *testing.T) {
+	if len(trayIcon) == 0 {
+		t.Fatal("expected embedded trayIcon to be non-empty")
+	}
+	if runtime.GOOS == "windows" {
+		if !bytes.HasPrefix(trayIcon, []byte{0x00, 0x00, 0x01, 0x00}) {
+			t.Fatalf("expected Windows trayIcon to start with ICO header, got %x", trayIcon[:min(4, len(trayIcon))])
+		}
+	} else {
+		if !bytes.HasPrefix(trayIcon, []byte{0x89, 'P', 'N', 'G'}) {
+			t.Fatalf("expected non-Windows trayIcon to start with PNG header, got %x", trayIcon[:min(4, len(trayIcon))])
+		}
+	}
+
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	h1, p1 := startAppTestSSH(t, "u1", "pw1")
+	lp1 := reserveFreePort(t)
+
+	app := NewApp()
+	t.Cleanup(func() {
+		app.DisconnectAll()
+	})
+
+	// ctx 为 nil 时托盘显隐方法应安全返回不 panic
+	app.HideToTray()
+	app.HideIfMinimised()
+	app.ShowMainWindow()
+
+	cfg := config.AppConfig{
+		ActiveID: "t1",
+		Tunnels: []config.TunnelConfig{
+			{
+				ID:         "t1",
+				Name:       "托盘退出测试",
+				ListenAddr: "127.0.0.1",
+				ListenPort: lp1,
+				Protocol:   config.ProtoMixed,
+				Hops: []config.HopConfig{
+					{ID: "h1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+				},
+			},
+		},
+	}
+
+	st, err := app.ConnectTunnel("t1", cfg)
+	if err != nil || st.State != StateConnected {
+		t.Fatalf("ConnectTunnel failed: state=%s err=%v", st.State, err)
+	}
+
+	app.QuitApp()
+	app.QuitApp() // 幂等重复调用不应 panic 或死锁
+
+	if !app.isQuitting.Load() {
+		t.Fatal("expected isQuitting to be true after QuitApp")
+	}
+	if gs := app.GetAllStatus(); gs.RunningCount != 0 {
+		t.Fatalf("expected all tunnels disconnected after QuitApp, got RunningCount=%d", gs.RunningCount)
 	}
 }

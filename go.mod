@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/denisbrodbeck/machineid v1.0.1
+	github.com/energye/systray v1.0.3
 	github.com/wailsapp/wails/v2 v2.17.2
 	golang.org/x/crypto v0.60.0
 )

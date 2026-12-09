@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -107,12 +108,20 @@ func (inst *TunnelInstance) snapshotLocked() TunnelStatus {
 
 // App 负责绑定前端调用并协调多隧道并发实例的生命周期。
 type App struct {
-	ctx        context.Context
-	mu         sync.Mutex
-	cfg        config.AppConfig
-	configPath string
-	instances  map[string]*TunnelInstance
-	globalLogs []LogEntry
+	ctx            context.Context
+	mu             sync.Mutex
+	cfg            config.AppConfig
+	configPath     string
+	instances      map[string]*TunnelInstance
+	globalLogs     []LogEntry
+	isQuitting     atomic.Bool
+	trayStarted    atomic.Bool
+	trayStartOnce  sync.Once
+	trayEndOnce    sync.Once
+	cleanupOnce    sync.Once
+	quitOnce       sync.Once
+	restoringUntil time.Time
+	trayEnd        func()
 }
 
 // NewApp 创建 HopSock 应用实例。
@@ -165,10 +174,17 @@ func (a *App) startup(ctx context.Context) {
 	}
 
 	a.emitGlobalStatus()
+	a.startTray()
+}
+
+func (a *App) beforeClose(ctx context.Context) bool {
+	a.isQuitting.Store(true)
+	return false
 }
 
 func (a *App) shutdown(ctx context.Context) {
-	a.DisconnectAll()
+	a.isQuitting.Store(true)
+	a.cleanupBeforeExit()
 }
 
 // syncInstancesLocked 确保 instances 映射与当前配置中的隧道列表保持同步（加锁顺序：a.mu -> inst.mu）。

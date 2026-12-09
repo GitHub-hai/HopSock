@@ -43,6 +43,7 @@ document.addEventListener("alpine:init", () => {
 
     async init() {
       await this.loadInitialData();
+      this.bindTrayMinimizeListeners();
 
       if (window.runtime && window.runtime.EventsOn) {
         window.runtime.EventsOn("tunnel:status", (snap) => {
@@ -651,13 +652,51 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
+    bindTrayMinimizeListeners() {
+      const checkMinimised = () => {
+        if (window.go && window.go.main && window.go.main.App && window.go.main.App.HideIfMinimised) {
+          window.go.main.App.HideIfMinimised().catch(() => {});
+        }
+      };
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          checkMinimised();
+        }
+      });
+
+      let resizeTimer = null;
+      window.addEventListener("resize", () => {
+        if (resizeTimer) {
+          clearTimeout(resizeTimer);
+        }
+        resizeTimer = setTimeout(() => {
+          resizeTimer = null;
+          checkMinimised();
+        }, 80);
+      });
+    },
+
     minimiseWindow() {
-      if (window.runtime && window.runtime.WindowMinimise) {
-        window.runtime.WindowMinimise();
+      if (window.go && window.go.main && window.go.main.App && window.go.main.App.HideToTray) {
+        window.go.main.App.HideToTray().catch(() => {});
+        return;
+      }
+      if (window.runtime && window.runtime.WindowHide) {
+        window.runtime.WindowHide();
       }
     },
 
-    quitWindow() {
+    async quitWindow() {
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+        await this.persistConfig();
+      }
+      if (window.go && window.go.main && window.go.main.App && window.go.main.App.QuitApp) {
+        window.go.main.App.QuitApp().catch(() => {});
+        return;
+      }
       if (window.runtime && window.runtime.Quit) {
         window.runtime.Quit();
       }
