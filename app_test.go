@@ -1,0 +1,178 @@
+package main
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+
+	"hopsock/internal/config"
+)
+
+func startAppTestSSH(t *testing.T, user, password string) (string, int) {
+	t.Helper()
+	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("gen host key: %v", err)
+	}
+	signer, err := ssh.NewSignerFromKey(hostPriv)
+	if err != nil {
+		t.Fatalf("signer: %v", err)
+	}
+	srvCfg := &ssh.ServerConfig{
+		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			if c.User() == user && string(pass) == password {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("unauthorized")
+		},
+	}
+	srvCfg.AddHostKey(signer)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen ssh: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		for {
+			raw, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				sc, chans, reqs, err := ssh.NewServerConn(c, srvCfg)
+				if err != nil {
+					return
+				}
+				defer sc.Close()
+				go func() {
+					for r := range reqs {
+						if r.WantReply {
+							_ = r.Reply(true, nil)
+						}
+					}
+				}()
+				for ch := range chans {
+					_ = ch.Reject(ssh.UnknownChannelType, "unsupported")
+				}
+			}(raw)
+		}
+	}()
+
+	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+	return host, port
+}
+
+func reserveFreePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve port: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
+}
+
+func TestMultiTunnelConcurrentIsolationAndPortConflict(t *testing.T) {
+	// 隔离用户家目录，避免测试写入真实 ~/.hopsock
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	h1, p1 := startAppTestSSH(t, "u1", "pw1")
+	h2, p2 := startAppTestSSH(t, "u2", "pw2")
+
+	lp1 := reserveFreePort(t)
+	lp2 := reserveFreePort(t)
+	if lp1 == lp2 {
+		lp2 = lp1 + 1
+	}
+
+	app := NewApp()
+	t.Cleanup(func() {
+		app.DisconnectAll()
+	})
+
+	cfg := config.AppConfig{
+		ActiveID: "t1",
+		Tunnels: []config.TunnelConfig{
+			{
+				ID:         "t1",
+				Name:       "隧道A",
+				ListenAddr: "127.0.0.1",
+				ListenPort: lp1,
+				Protocol:   config.ProtoMixed,
+				Hops: []config.HopConfig{
+					{ID: "h1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+				},
+			},
+			{
+				ID:         "t2",
+				Name:       "隧道B",
+				ListenAddr: "127.0.0.1",
+				ListenPort: lp2,
+				Protocol:   config.ProtoSOCKS5,
+				Hops: []config.HopConfig{
+					{ID: "h2", Host: h2, Port: p2, Username: "u2", AuthType: config.AuthPassword, Password: "pw2"},
+				},
+			},
+			{
+				ID:         "t3-conflict",
+				Name:       "冲突测试",
+				ListenAddr: "127.0.0.1",
+				ListenPort: lp1, // 故意与 t1 冲突
+				Protocol:   config.ProtoHTTP,
+				Hops: []config.HopConfig{
+					{ID: "h3", Host: h2, Port: p2, Username: "u2", AuthType: config.AuthPassword, Password: "pw2"},
+				},
+			},
+		},
+	}
+
+	st1, err := app.ConnectTunnel("t1", cfg)
+	if err != nil || st1.State != StateConnected {
+		t.Fatalf("ConnectTunnel t1 failed: state=%s err=%v", st1.State, err)
+	}
+
+	st2, err := app.ConnectTunnel("t2", cfg)
+	if err != nil || st2.State != StateConnected {
+		t.Fatalf("ConnectTunnel t2 failed: state=%s err=%v", st2.State, err)
+	}
+
+	gs := app.GetAllStatus()
+	if gs.RunningCount != 2 {
+		t.Fatalf("expected RunningCount=2, got %d", gs.RunningCount)
+	}
+
+	// 验证端口冲突拦截
+	st3, err := app.ConnectTunnel("t3-conflict", cfg)
+	if err == nil || !strings.Contains(err.Error(), "占用") || st3.State != StateError {
+		t.Fatalf("expected port conflict error, got state=%s err=%v", st3.State, err)
+	}
+
+	// 验证单路断开隔离：断开 t1 后 t2 仍保持连接
+	st1After := app.DisconnectTunnel("t1")
+	if st1After.State != StateDisconnected {
+		t.Fatalf("expected t1 disconnected, got %s", st1After.State)
+	}
+
+	gsAfter := app.GetAllStatus()
+	if gsAfter.RunningCount != 1 || gsAfter.Tunnels["t2"].State != StateConnected {
+		t.Fatalf("expected t2 still connected, got %+v", gsAfter)
+	}
+
+	// 全部断开
+	gsFinal := app.DisconnectAll()
+	if gsFinal.RunningCount != 0 {
+		t.Fatalf("expected RunningCount=0 after DisconnectAll, got %d", gsFinal.RunningCount)
+	}
+}

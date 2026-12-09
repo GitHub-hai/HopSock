@@ -27,10 +27,10 @@
     ></div>
 
     <!-- 融合标题栏 -->
-    <header class="drag-region relative z-10 flex h-11 shrink-0 items-center justify-between border-b border-white/[0.06] bg-slate-950/60 px-3.5 backdrop-blur-md">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500/30 to-emerald-500/25 ring-1 ring-white/15">
-          <svg class="h-4 w-4 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <header class="drag-region relative z-10 flex h-10 shrink-0 items-center justify-between border-b border-white/[0.06] bg-slate-950/60 px-3.5 backdrop-blur-md">
+      <div class="flex items-center gap-2 min-w-0">
+        <div class="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500/30 to-emerald-500/25 ring-1 ring-white/15">
+          <svg class="h-3.5 w-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="5" cy="18" r="2.5"></circle>
             <circle cx="12" cy="12" r="2.5"></circle>
             <circle cx="19" cy="6" r="2.5"></circle>
@@ -38,11 +38,9 @@
             <path d="M13.8 10.2l3.4-2.4"></path>
           </svg>
         </div>
-        <div class="min-w-0 leading-tight">
-          <div class="flex items-center gap-1.5">
-            <span class="text-sm font-semibold tracking-tight text-white">HopSock</span>
-            <span class="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-slate-400">SSH 多跳代理</span>
-          </div>
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="text-sm font-semibold tracking-tight text-white">HopSock</span>
+          <span class="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-slate-400">SSH 多跳代理</span>
         </div>
       </div>
 
@@ -52,7 +50,7 @@
           @click="minimiseWindow"
           title="最小化"
           aria-label="最小化窗口"
-          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
         >
           <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <path d="M5 12h14"></path>
@@ -63,7 +61,7 @@
           @click="quitWindow"
           title="关闭"
           aria-label="关闭应用"
-          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+          class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
         >
           <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <path d="M18 6L6 18M6 6l12 12"></path>
@@ -72,15 +70,222 @@
       </div>
     </header>
 
-    <!-- 顶部控制区：代理暴露设置 + 超大主控按钮 -->
-    <section class="relative z-10 shrink-0 space-y-2.5 px-3.5 pt-3 pb-2.5">
+    <!-- 多隧道横向可滚动标签栏（左侧滑动区 + 右侧固定操作区 + 下拉菜单） -->
+    <nav
+      @click.outside="if (!isDraggingTunnel) tunnelMenuOpen = false"
+      @keydown.escape.window="tunnelMenuOpen = false"
+      class="relative z-30 flex h-9 shrink-0 items-center gap-1.5 border-b border-white/[0.06] bg-slate-950/45 px-2.5"
+    >
+      <!-- 左侧：可横向滑动胶囊标签区 -->
+      <div
+        x-ref="tabScroll"
+        @wheel.prevent="$el.scrollLeft += ($event.deltaY !== 0 ? $event.deltaY : $event.deltaX)"
+        class="no-scrollbar flex flex-1 min-w-0 items-center gap-1.5 overflow-x-auto py-1"
+      >
+        <template x-for="tun in config.tunnels" :key="tun.id">
+          <button
+            type="button"
+            :data-tunnel-id="tun.id"
+            @click="selectTunnel(tun.id)"
+            class="flex shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400"
+            :class="tun.id === activeTunnel.id
+              ? 'bg-indigo-500/20 text-white ring-1 ring-indigo-400/45 shadow-sm'
+              : 'bg-white/[0.03] text-slate-400 hover:bg-white/[0.07] hover:text-slate-200'"
+          >
+            <span
+              class="h-1.5 w-1.5 shrink-0 rounded-full"
+              :class="{
+                'bg-emerald-400 emerald-pulse': getTunnelState(tun.id) === 'connected',
+                'bg-amber-400 amber-pulse': getTunnelState(tun.id) === 'connecting',
+                'bg-rose-400': getTunnelState(tun.id) === 'error',
+                'bg-slate-500': getTunnelState(tun.id) === 'disconnected'
+              }"
+            ></span>
+            <span class="font-mono-code max-w-[116px] truncate" x-text="tunnelTabLabel(tun)"></span>
+          </button>
+        </template>
+      </div>
+
+      <!-- 右侧：固定操作区（全部隧道下拉按钮 + 新建按钮） -->
+      <div class="flex shrink-0 items-center gap-1 border-l border-white/[0.08] pl-1.5">
+        <button
+          type="button"
+          @click="tunnelMenuOpen = !tunnelMenuOpen"
+          title="全部隧道列表"
+          aria-label="展开全部隧道下拉菜单"
+          :aria-expanded="tunnelMenuOpen"
+          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md bg-white/[0.05] text-slate-300 ring-1 ring-white/10 transition-colors hover:bg-indigo-500/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          :class="tunnelMenuOpen ? 'bg-indigo-500/25 text-white ring-indigo-400/45' : ''"
+        >
+          <svg
+            class="h-3.5 w-3.5 transition-transform duration-150"
+            :class="tunnelMenuOpen ? 'rotate-180' : ''"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M6 9l6 6 6-6"></path>
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          @click="addTunnel"
+          title="新建隧道标签"
+          aria-label="新建隧道标签"
+          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md bg-white/[0.05] text-slate-300 ring-1 ring-white/10 transition-colors hover:bg-indigo-500/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+        >
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14"></path>
+          </svg>
+        </button>
+      </div>
+
+      <!-- 全部隧道快捷下拉菜单 -->
+      <div
+        x-show="tunnelMenuOpen"
+        x-transition:enter="transition ease-out duration-150"
+        x-transition:enter-start="opacity-0 -translate-y-1 scale-95"
+        x-transition:enter-end="opacity-100 translate-y-0 scale-100"
+        x-transition:leave="transition ease-in duration-100"
+        x-transition:leave-start="opacity-100 translate-y-0 scale-100"
+        x-transition:leave-end="opacity-0 -translate-y-1 scale-95"
+        class="absolute right-2.5 top-[calc(100%+4px)] z-50 w-64 overflow-hidden rounded-xl border border-white/15 bg-slate-900/95 shadow-2xl backdrop-blur-xl"
+      >
+        <div class="flex items-center justify-between border-b border-white/[0.08] px-3 py-1.5 text-[11px]">
+          <span class="font-medium text-slate-300" x-text="`全部隧道 (${config.tunnels.length})`"></span>
+          <span class="text-[10px]" :class="runningCount > 0 ? 'text-emerald-400' : 'text-slate-500'" x-text="runningCount > 0 ? `${runningCount} 路运行中` : '均未运行'"></span>
+        </div>
+
+        <div x-ref="tunnelMenuList" class="custom-scroll max-h-56 overflow-y-auto p-1 space-y-0.5">
+          <template x-for="(tun, idx) in config.tunnels" :key="tun.id">
+            <div
+              :data-menu-idx="idx"
+              @click="selectTunnelFromMenu(tun.id)"
+              role="button"
+              tabindex="0"
+              @keydown.enter.prevent="selectTunnelFromMenu(tun.id)"
+              class="relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-all select-none"
+              :class="{
+                'opacity-50 scale-[0.98] bg-white/[0.05]': dragIndex === idx,
+                'bg-indigo-500/20 text-white ring-1 ring-indigo-400/35': dragIndex !== idx && tun.id === activeTunnel.id,
+                'text-slate-300 hover:bg-white/[0.06] hover:text-white': dragIndex !== idx && tun.id !== activeTunnel.id
+              }"
+            >
+              <!-- 上方插入指示线 -->
+              <div
+                x-show="isDropTarget(idx, 'before')"
+                class="pointer-events-none absolute -top-0.5 left-1.5 right-1.5 h-0.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+              ></div>
+
+              <div class="flex min-w-0 items-center gap-1.5">
+                <!-- 拖拽手柄 -->
+                <span
+                  @pointerdown.stop.prevent="startTunnelDrag($event, idx)"
+                  @click.stop
+                  title="按住拖拽排序"
+                  class="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded text-slate-500 transition-colors hover:bg-white/10 hover:text-slate-200 active:cursor-grabbing"
+                >
+                  <svg class="h-3.5 w-3.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <circle cx="5.5" cy="3.5" r="1.1"></circle>
+                    <circle cx="10.5" cy="3.5" r="1.1"></circle>
+                    <circle cx="5.5" cy="8" r="1.1"></circle>
+                    <circle cx="10.5" cy="8" r="1.1"></circle>
+                    <circle cx="5.5" cy="12.5" r="1.1"></circle>
+                    <circle cx="10.5" cy="12.5" r="1.1"></circle>
+                  </svg>
+                </span>
+
+                <span
+                  class="h-2 w-2 shrink-0 rounded-full"
+                  :class="{
+                    'bg-emerald-400 emerald-pulse': getTunnelState(tun.id) === 'connected',
+                    'bg-amber-400 amber-pulse': getTunnelState(tun.id) === 'connecting',
+                    'bg-rose-400': getTunnelState(tun.id) === 'error',
+                    'bg-slate-500': getTunnelState(tun.id) === 'disconnected'
+                  }"
+                ></span>
+                <span class="font-mono-code shrink-0 text-[11px] font-semibold text-indigo-300" x-text="tun.listenPort || 10808"></span>
+                <span class="truncate text-[11px] text-slate-200" x-text="(tun.name || '').trim() || '未命名'"></span>
+              </div>
+
+              <svg
+                x-show="tun.id === activeTunnel.id"
+                class="h-3.5 w-3.5 shrink-0 text-indigo-300"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 6L9 17l-5-5"></path>
+              </svg>
+
+              <!-- 下方插入指示线 -->
+              <div
+                x-show="isDropTarget(idx, 'after')"
+                class="pointer-events-none absolute -bottom-0.5 left-1.5 right-1.5 h-0.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+              ></div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </nav>
+
+    <!-- 顶部控制区：当前隧道配置 + 超大主控按钮 -->
+    <section class="relative z-10 shrink-0 space-y-2 px-3.5 pt-2.5 pb-2">
       <div class="glass-card rounded-xl p-2.5 space-y-2">
+        <!-- 备注名 + 复制当前配置 + 删除此标签 -->
+        <div class="flex items-center gap-1.5">
+          <input
+            type="text"
+            x-model="activeTunnel.name"
+            @input="scheduleSave"
+            :disabled="isLocked"
+            placeholder="备注名（选填，同步显示在标签）"
+            class="hop-input min-w-0 flex-1 rounded-lg px-2.5 py-1 text-xs"
+          />
+          <button
+            type="button"
+            @click="duplicateActiveTunnel"
+            title="复制当前配置为新标签"
+            aria-label="复制当前配置"
+            class="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-slate-800/90 px-2 text-[11px] font-medium text-slate-300 ring-1 ring-white/10 transition-colors hover:bg-slate-700 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          >
+            <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+              <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path>
+            </svg>
+            <span>复制</span>
+          </button>
+          <button
+            type="button"
+            @click="removeActiveTunnel"
+            :disabled="isLocked || config.tunnels.length <= 1"
+            :title="isLocked ? '运行中禁止删除标签' : (config.tunnels.length <= 1 ? '至少保留 1 个隧道标签' : '删除此标签')"
+            aria-label="删除此标签"
+            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-800/90 text-slate-400 ring-1 ring-white/10 transition-colors hover:bg-rose-500/20 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+          >
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 6h18"></path>
+              <path d="M8 6V4h8v2"></path>
+              <path d="M19 6l-1 14H6L5 6"></path>
+            </svg>
+          </button>
+        </div>
+
         <!-- 监听地址开关 + 监听端口 -->
         <div class="flex items-center gap-2">
-          <div class="flex flex-1 min-w-0 items-center justify-between rounded-lg bg-[#090d16]/75 px-2.5 py-1.5 border border-white/[0.06]">
+          <div class="flex flex-1 min-w-0 items-center justify-between rounded-lg bg-[#090d16]/75 px-2.5 py-1 border border-white/[0.06]">
             <div class="min-w-0">
               <div class="text-[10px] font-medium uppercase tracking-wider text-slate-400">监听地址</div>
-              <div class="font-mono-code text-xs font-medium text-slate-100 truncate" x-text="config.listenAddr"></div>
+              <div class="font-mono-code text-xs font-medium text-slate-100 truncate" x-text="activeTunnel.listenAddr"></div>
             </div>
             <button
               type="button"
@@ -101,11 +306,11 @@
               type="number"
               min="1"
               max="65535"
-              x-model.number="config.listenPort"
+              x-model.number="activeTunnel.listenPort"
               @input="scheduleSave"
               :disabled="isLocked"
               placeholder="10808"
-              class="hop-input font-mono-code w-full rounded-lg px-2.5 py-1.5 text-xs font-medium text-center"
+              class="hop-input font-mono-code w-full rounded-lg px-2.5 py-1 text-xs font-medium text-center"
             />
           </div>
         </div>
@@ -115,10 +320,10 @@
           <label class="shrink-0 text-[11px] font-medium text-slate-400 pl-0.5">代理协议</label>
           <div class="relative flex-1">
             <select
-              x-model="config.protocol"
+              x-model="activeTunnel.protocol"
               @change="scheduleSave"
               :disabled="isLocked"
-              class="hop-input w-full cursor-pointer appearance-none rounded-lg px-2.5 py-1.5 pr-7 text-xs font-medium text-slate-100 disabled:cursor-not-allowed"
+              class="hop-input w-full cursor-pointer appearance-none rounded-lg px-2.5 py-1 pr-7 text-xs font-medium text-slate-100 disabled:cursor-not-allowed"
             >
               <option value="mixed" class="bg-slate-900">Mixed (HTTP+SOCKS5混合)</option>
               <option value="socks5" class="bg-slate-900">SOCKS5</option>
@@ -132,11 +337,11 @@
 
           <!-- 已连接时的端点快速复制标签 -->
           <button
-            x-show="isConnected && status.listenAddr"
+            x-show="isConnected && activeStatus.listenAddr"
             type="button"
             @click="copyEndpoint"
             title="点击复制代理地址"
-            class="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-1.5 text-[11px] font-medium text-emerald-300 ring-1 ring-emerald-500/30 transition-colors hover:bg-emerald-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+            class="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-300 ring-1 ring-emerald-500/30 transition-colors hover:bg-emerald-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
           >
             <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
@@ -147,18 +352,17 @@
         </div>
       </div>
 
-      <!-- 超大主控按钮 -->
+      <!-- 超大主控按钮（控制当前选中标签） -->
       <button
         type="button"
         @click="toggleTunnel"
-        class="group relative flex min-h-[50px] w-full cursor-pointer items-center justify-center gap-2.5 overflow-hidden rounded-xl px-4 py-3 text-[15px] font-bold tracking-wide text-white transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[#090d16]"
+        class="group relative flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2.5 overflow-hidden rounded-xl px-4 py-2.5 text-[15px] font-bold tracking-wide text-white transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[#090d16]"
         :class="{
           'bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-500 shadow-[0_0_24px_-4px_rgba(16,185,129,0.55)] hover:brightness-110 focus-visible:ring-emerald-400': isConnected,
           'bg-gradient-to-r from-amber-600/90 to-orange-500/90 shadow-[0_0_20px_-4px_rgba(245,158,11,0.45)] hover:brightness-110 focus-visible:ring-amber-400': isConnecting,
           'bg-gradient-to-r from-indigo-600 via-indigo-500 to-blue-600 shadow-[0_0_24px_-4px_rgba(99,102,241,0.5)] hover:brightness-110 focus-visible:ring-indigo-400': !isConnected && !isConnecting
         }"
       >
-        <!-- 状态图标 -->
         <template x-if="isConnecting">
           <svg class="h-5 w-5 animate-spin text-white" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
@@ -177,30 +381,27 @@
 
         <span x-text="isConnecting ? '正在连接... 点击取消' : (isConnected ? '断开连接' : '启动代理隧道')"></span>
 
-        <!-- 已连接跳数徽章 -->
         <span
           x-show="isConnected"
           class="ml-0.5 rounded-full bg-black/25 px-2 py-0.5 text-[11px] font-semibold text-emerald-50 ring-1 ring-white/25"
-          x-text="`${status.hopCount} 跳运行中`"
+          x-text="`${activeStatus.hopCount} 跳运行中`"
         ></span>
       </button>
     </section>
 
     <!-- 中部核心区：可滚动的多级 SSH 跳板列表 -->
     <main class="relative z-10 flex flex-1 min-h-0 flex-col px-3.5">
-      <!-- 链路流向摘要 -->
-      <div class="mb-2 flex items-center justify-between px-0.5 text-[11px] text-slate-400">
+      <div class="mb-1.5 flex items-center justify-between px-0.5 text-[11px] text-slate-400">
         <div class="flex items-center gap-1.5 min-w-0">
           <span class="font-medium text-slate-300 shrink-0">SSH 跳板链</span>
-          <span class="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono-code text-[10px] text-indigo-300" x-text="`${config.hops.length} 级`"></span>
+          <span class="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono-code text-[10px] text-indigo-300" x-text="`${activeTunnel.hops.length} 级`"></span>
         </div>
-        <span class="truncate text-[10px] text-slate-500" x-text="isLocked ? '隧道运行中，配置已锁定' : '变更自动保存'"></span>
+        <span class="truncate text-[10px] text-slate-500" x-text="isLocked ? '当前隧道运行中，配置已锁定' : '变更自动保存'"></span>
       </div>
 
-      <div x-ref="hopList" class="custom-scroll flex-1 min-h-0 space-y-2.5 overflow-y-auto pr-1 pb-3">
-        <template x-for="(hop, idx) in config.hops" :key="hop.id">
+      <div x-ref="hopList" class="custom-scroll flex-1 min-h-0 space-y-2 overflow-y-auto pr-1 pb-2.5">
+        <template x-for="(hop, idx) in activeTunnel.hops" :key="hop.id">
           <div class="glass-card rounded-xl p-2.5 space-y-2">
-            <!-- 节点卡片头部：序号 + 预览 + 上移/下移/删除 -->
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
                 <span
@@ -227,7 +428,7 @@
                 <button
                   type="button"
                   @click="moveHop(idx, 1)"
-                  :disabled="isLocked || idx === config.hops.length - 1"
+                  :disabled="isLocked || idx === activeTunnel.hops.length - 1"
                   title="下移"
                   aria-label="下移此跳板"
                   class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
@@ -239,7 +440,7 @@
                 <button
                   type="button"
                   @click="removeHop(idx)"
-                  :disabled="isLocked || config.hops.length <= 1"
+                  :disabled="isLocked || activeTunnel.hops.length <= 1"
                   title="删除"
                   aria-label="删除此跳板"
                   class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-30"
@@ -253,7 +454,6 @@
               </div>
             </div>
 
-            <!-- 主机 + 端口 -->
             <div class="grid grid-cols-12 gap-2">
               <div class="col-span-8">
                 <input
@@ -279,7 +479,6 @@
               </div>
             </div>
 
-            <!-- 用户名 + 认证方式切换 -->
             <div class="grid grid-cols-12 gap-2 items-center">
               <div class="col-span-6">
                 <input
@@ -309,7 +508,6 @@
               </div>
             </div>
 
-            <!-- 密码认证输入 -->
             <div x-show="hop.authType === 'password'" class="relative">
               <input
                 :type="isSecretVisible(hop.id + '-pw') ? 'text' : 'password'"
@@ -337,7 +535,6 @@
               </button>
             </div>
 
-            <!-- 私钥认证输入 -->
             <div x-show="hop.authType === 'key'" class="space-y-1.5">
               <div class="flex gap-1.5">
                 <input
@@ -385,12 +582,11 @@
           </div>
         </template>
 
-        <!-- 列表末尾常驻：+ 添加 SSH 跳板 -->
         <button
           type="button"
           @click="addHop"
           :disabled="isLocked"
-          class="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-700/80 bg-slate-900/35 py-2.5 text-xs font-medium text-slate-300 transition-all hover:border-indigo-400/50 hover:bg-indigo-500/10 hover:text-indigo-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:opacity-45"
+          class="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-700/80 bg-slate-900/35 py-2 text-xs font-medium text-slate-300 transition-all hover:border-indigo-400/50 hover:bg-indigo-500/10 hover:text-indigo-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:opacity-45"
         >
           <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
             <path d="M12 5v14M5 12h14"></path>
@@ -400,8 +596,33 @@
       </div>
     </main>
 
-    <!-- 底部可折叠实时状态与日志栏 -->
+    <!-- 底部全局摘要 + 批量启停 + 折叠日志栏 -->
     <footer class="relative z-20 shrink-0 border-t border-white/[0.08] bg-slate-950/90 backdrop-blur-xl">
+      <!-- 全局状态摘要与全部启动/断开 -->
+      <div class="flex h-8 items-center justify-between border-b border-white/[0.05] px-3.5 text-[11px]">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span
+            class="h-1.5 w-1.5 shrink-0 rounded-full"
+            :class="runningCount > 0 ? 'bg-emerald-400' : 'bg-slate-500'"
+          ></span>
+          <span class="truncate font-medium" :class="runningCount > 0 ? 'text-emerald-300' : 'text-slate-400'" x-text="runningCount > 0 ? `运行中: ${runningCount} 路` : '全部待机'"></span>
+        </div>
+        <div class="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            @click="connectAllTunnels"
+            :disabled="hasAllBusy"
+            class="cursor-pointer rounded bg-indigo-500/20 px-2 py-0.5 text-[10px] font-medium text-indigo-200 ring-1 ring-indigo-400/35 transition-colors hover:bg-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+          >全部启动</button>
+          <button
+            type="button"
+            @click="disconnectAllTunnels"
+            :disabled="!hasAnyBusy"
+            class="cursor-pointer rounded bg-slate-800/90 px-2 py-0.5 text-[10px] font-medium text-slate-300 ring-1 ring-white/10 transition-colors hover:bg-rose-500/20 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-40"
+          >全部断开</button>
+        </div>
+      </div>
+
       <!-- 折叠抽屉日志面板 -->
       <div
         x-show="logsExpanded"
@@ -414,20 +635,18 @@
         class="border-b border-white/[0.08] bg-[#070a12]"
       >
         <div class="flex items-center justify-between border-b border-white/[0.06] px-3 py-1.5 text-[11px]">
-          <span class="font-medium text-slate-300">连接与运行日志</span>
-          <div class="flex items-center gap-2">
-            <button
-              type="button"
-              @click="clearLogs"
-              class="cursor-pointer rounded px-1.5 py-0.5 text-[10px] text-slate-400 transition-colors hover:bg-white/10 hover:text-slate-200"
-            >清空</button>
-          </div>
+          <span class="font-medium text-slate-300" x-text="`运行日志 · ${tunnelTabLabel(activeTunnel)}`"></span>
+          <button
+            type="button"
+            @click="clearLogs"
+            class="cursor-pointer rounded px-1.5 py-0.5 text-[10px] text-slate-400 transition-colors hover:bg-white/10 hover:text-slate-200"
+          >清空</button>
         </div>
-        <div x-ref="logBox" class="custom-scroll h-36 overflow-y-auto px-3 py-2 font-mono-code text-[11px] leading-relaxed space-y-1">
-          <template x-if="!status.logs || status.logs.length === 0">
+        <div x-ref="logBox" class="custom-scroll h-32 overflow-y-auto px-3 py-2 font-mono-code text-[11px] leading-relaxed space-y-1">
+          <template x-if="!activeStatus.logs || activeStatus.logs.length === 0">
             <div class="text-slate-500">暂无日志记录</div>
           </template>
-          <template x-for="(item, i) in status.logs" :key="i">
+          <template x-for="(item, i) in activeStatus.logs" :key="i">
             <div class="flex items-start gap-1.5 break-all">
               <span class="shrink-0 text-slate-500" x-text="item.time"></span>
               <span
@@ -448,7 +667,7 @@
       <button
         type="button"
         @click="toggleLogs"
-        class="flex h-9 w-full cursor-pointer items-center justify-between gap-2 px-3.5 text-left transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400"
+        class="flex h-8 w-full cursor-pointer items-center justify-between gap-2 px-3.5 text-left transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400"
       >
         <div class="flex min-w-0 items-center gap-2">
           <span
@@ -468,7 +687,7 @@
         </div>
 
         <div class="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
-          <span class="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono-code" x-text="(status.logs || []).length"></span>
+          <span class="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono-code" x-text="(activeStatus.logs || []).length"></span>
           <svg
             class="h-3.5 w-3.5 transition-transform duration-150"
             :class="logsExpanded ? 'rotate-180' : ''"

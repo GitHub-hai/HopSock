@@ -1,33 +1,39 @@
 document.addEventListener("alpine:init", () => {
   Alpine.data("hopSockApp", () => ({
     config: {
-      listenAddr: "127.0.0.1",
-      listenPort: 10808,
-      protocol: "mixed",
-      hops: [
+      active_id: "tunnel-1",
+      tunnels: [
         {
-          id: "hop-1",
-          host: "",
-          port: 22,
-          username: "root",
-          authType: "password",
-          password: "",
-          keyPath: "",
-          passphrase: "",
+          id: "tunnel-1",
+          name: "默认隧道",
+          listenAddr: "127.0.0.1",
+          listenPort: 10808,
+          protocol: "mixed",
+          hops: [
+            {
+              id: "hop-1",
+              host: "",
+              port: 22,
+              username: "root",
+              authType: "password",
+              password: "",
+              keyPath: "",
+              passphrase: "",
+            },
+          ],
         },
       ],
     },
-    status: {
-      state: "disconnected",
-      hopCount: 0,
-      listenAddr: "",
-      protocol: "mixed",
-      summary: "就绪，配置跳板后点击启动代理隧道",
-      lastError: "",
-      configPath: "",
-      logs: [],
-    },
+    tunnelStatuses: {},
+    runningCount: 0,
+    configPath: "",
+    globalLogs: [],
     logsExpanded: false,
+    tunnelMenuOpen: false,
+    dragIndex: null,
+    dragOverIndex: null,
+    dragOverPos: null,
+    isDraggingTunnel: false,
     copiedTip: false,
     showSecrets: {},
     saveTimer: null,
@@ -37,15 +43,27 @@ document.addEventListener("alpine:init", () => {
       await this.loadInitialData();
 
       if (window.runtime && window.runtime.EventsOn) {
-        window.runtime.EventsOn("status:changed", (snap) => {
-          if (snap) {
-            this.applyStatus(snap);
+        window.runtime.EventsOn("tunnel:status", (snap) => {
+          if (snap && snap.id) {
+            this.applyTunnelStatus(snap);
           }
         });
-        window.runtime.EventsOn("log:entry", (entry) => {
-          if (!entry) return;
-          this.status.logs = [...(this.status.logs || []), entry].slice(-100);
-          this.$nextTick(() => this.scrollLogsToBottom());
+        window.runtime.EventsOn("global:status", (gs) => {
+          if (gs) {
+            this.applyGlobalStatus(gs);
+          }
+        });
+        window.runtime.EventsOn("tunnel:log", (entry) => {
+          if (!entry || !entry.tunnelId) return;
+          const prev = this.tunnelStatuses[entry.tunnelId] || this.defaultTunnelStatus(entry.tunnelId);
+          const nextLogs = [...(prev.logs || []), entry].slice(-100);
+          this.tunnelStatuses = {
+            ...this.tunnelStatuses,
+            [entry.tunnelId]: { ...prev, logs: nextLogs },
+          };
+          if (entry.tunnelId === this.config.active_id) {
+            this.$nextTick(() => this.scrollLogsToBottom());
+          }
         });
       }
     },
@@ -55,19 +73,20 @@ document.addEventListener("alpine:init", () => {
         return;
       }
       try {
-        const [cfg, snap] = await Promise.all([
+        const [cfg, gs] = await Promise.all([
           window.go.main.App.GetConfig(),
-          window.go.main.App.GetStatus(),
+          window.go.main.App.GetAllStatus(),
         ]);
         if (cfg) {
           this.suppressAutoSave = true;
           this.config = this.normalizeClientConfig(cfg);
           this.$nextTick(() => {
             this.suppressAutoSave = false;
+            this.scrollActiveTabIntoView(this.config.active_id);
           });
         }
-        if (snap) {
-          this.applyStatus(snap);
+        if (gs) {
+          this.applyGlobalStatus(gs);
         }
       } catch (err) {
         console.error("加载初始配置失败:", err);
@@ -75,24 +94,39 @@ document.addEventListener("alpine:init", () => {
     },
 
     normalizeClientConfig(cfg) {
-      const hops = Array.isArray(cfg.hops) && cfg.hops.length > 0
-        ? cfg.hops.map((h, idx) => ({
-            id: h.id || `hop-${idx + 1}-${Date.now()}`,
-            host: h.host || "",
-            port: Number(h.port) || 22,
-            username: h.username || "root",
-            authType: h.authType === "key" ? "key" : "password",
-            password: h.password || "",
-            keyPath: h.keyPath || "",
-            passphrase: h.passphrase || "",
-          }))
-        : [this.createEmptyHop(1)];
+      const rawTunnels = Array.isArray(cfg.tunnels) && cfg.tunnels.length > 0
+        ? cfg.tunnels
+        : [this.createEmptyTunnel(1, 10808, "默认隧道")];
 
+      const tunnels = rawTunnels.map((t, idx) => {
+        const tid = t.id || `tunnel-${idx + 1}`;
+        const hops = Array.isArray(t.hops) && t.hops.length > 0
+          ? t.hops.map((h, hIdx) => ({
+              id: h.id || `hop-${tid}-${hIdx + 1}`,
+              host: h.host || "",
+              port: Number(h.port) || 22,
+              username: h.username || "root",
+              authType: h.authType === "key" ? "key" : "password",
+              password: h.password || "",
+              keyPath: h.keyPath || "",
+              passphrase: h.passphrase || "",
+            }))
+          : [this.createEmptyHop(1)];
+
+        return {
+          id: tid,
+          name: typeof t.name === "string" ? t.name : "",
+          listenAddr: t.listenAddr === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1",
+          listenPort: Number(t.listenPort) || 10808,
+          protocol: t.protocol || "mixed",
+          hops,
+        };
+      });
+
+      const activeExists = tunnels.some((t) => t.id === cfg.active_id);
       return {
-        listenAddr: cfg.listenAddr === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1",
-        listenPort: Number(cfg.listenPort) || 10808,
-        protocol: cfg.protocol || "mixed",
-        hops,
+        active_id: activeExists ? cfg.active_id : tunnels[0].id,
+        tunnels,
       };
     },
 
@@ -109,56 +143,319 @@ document.addEventListener("alpine:init", () => {
       };
     },
 
-    applyStatus(snap) {
-      this.status = {
-        state: snap.state || "disconnected",
-        hopCount: snap.hopCount || 0,
-        listenAddr: snap.listenAddr || "",
-        protocol: snap.protocol || this.config.protocol,
-        summary: snap.summary || "",
-        lastError: snap.lastError || "",
-        configPath: snap.configPath || this.status.configPath || "",
-        logs: Array.isArray(snap.logs) ? snap.logs : this.status.logs || [],
+    createEmptyTunnel(index, port, name) {
+      return {
+        id: `tunnel-${Date.now()}-${index}`,
+        name: name || `隧道 ${index}`,
+        listenAddr: "127.0.0.1",
+        listenPort: port || 10808,
+        protocol: "mixed",
+        hops: [this.createEmptyHop(1)],
       };
     },
 
+    nextAvailablePort() {
+      const used = new Set(this.config.tunnels.map((t) => Number(t.listenPort) || 0));
+      let port = 10808;
+      while (used.has(port) && port < 65535) {
+        port++;
+      }
+      return port;
+    },
+
+    defaultTunnelStatus(id) {
+      return {
+        id,
+        name: "",
+        state: "disconnected",
+        hopCount: 0,
+        listenAddr: "",
+        listenPort: 0,
+        protocol: "mixed",
+        summary: "就绪，配置跳板后点击启动代理隧道",
+        lastError: "",
+        logs: [],
+      };
+    },
+
+    applyTunnelStatus(snap) {
+      this.tunnelStatuses = {
+        ...this.tunnelStatuses,
+        [snap.id]: {
+          ...this.defaultTunnelStatus(snap.id),
+          ...snap,
+          logs: Array.isArray(snap.logs) ? snap.logs : [],
+        },
+      };
+      this.recomputeRunningCount();
+    },
+
+    applyGlobalStatus(gs) {
+      if (gs.tunnels && typeof gs.tunnels === "object") {
+        this.tunnelStatuses = gs.tunnels;
+      }
+      if (typeof gs.runningCount === "number") {
+        this.runningCount = gs.runningCount;
+      } else {
+        this.recomputeRunningCount();
+      }
+      if (gs.configPath) {
+        this.configPath = gs.configPath;
+      }
+      if (Array.isArray(gs.globalLogs)) {
+        this.globalLogs = gs.globalLogs;
+      }
+    },
+
+    recomputeRunningCount() {
+      let count = 0;
+      for (const t of this.config.tunnels) {
+        if (this.getTunnelState(t.id) === "connected") {
+          count++;
+        }
+      }
+      this.runningCount = count;
+    },
+
+    get activeTunnel() {
+      const found = this.config.tunnels.find((t) => t.id === this.config.active_id);
+      return found || this.config.tunnels[0];
+    },
+
+    get activeStatus() {
+      const t = this.activeTunnel;
+      if (!t) return this.defaultTunnelStatus("");
+      return this.tunnelStatuses[t.id] || this.defaultTunnelStatus(t.id);
+    },
+
+    getTunnelState(id) {
+      const st = this.tunnelStatuses[id];
+      return st ? st.state || "disconnected" : "disconnected";
+    },
+
+    isTunnelBusy(id) {
+      const s = this.getTunnelState(id);
+      return s === "connecting" || s === "connected";
+    },
+
     get isLocked() {
-      return this.status.state === "connecting" || this.status.state === "connected";
+      return this.isTunnelBusy(this.activeTunnel.id);
     },
 
     get isConnected() {
-      return this.status.state === "connected";
+      return this.activeStatus.state === "connected";
     },
 
     get isConnecting() {
-      return this.status.state === "connecting";
+      return this.activeStatus.state === "connecting";
     },
 
     get isError() {
-      return this.status.state === "error";
+      return this.activeStatus.state === "error";
     },
 
     get isLanExposed() {
-      return this.config.listenAddr === "0.0.0.0";
+      return this.activeTunnel.listenAddr === "0.0.0.0";
+    },
+
+    get hasAnyBusy() {
+      return this.config.tunnels.some((t) => this.isTunnelBusy(t.id));
+    },
+
+    get hasAllBusy() {
+      return this.config.tunnels.length > 0 && this.config.tunnels.every((t) => this.isTunnelBusy(t.id));
     },
 
     get statusBarText() {
-      if (this.status.lastError) {
-        return this.status.lastError;
-      }
-      if (this.status.summary) {
-        return this.status.summary;
-      }
-      const logs = this.status.logs || [];
-      if (logs.length > 0) {
-        return logs[logs.length - 1].message;
-      }
+      const st = this.activeStatus;
+      if (st.lastError) return st.lastError;
+      if (st.summary) return st.summary;
+      if (st.logs && st.logs.length > 0) return st.logs[st.logs.length - 1].message;
+      if (this.globalLogs.length > 0) return this.globalLogs[this.globalLogs.length - 1].message;
       return "就绪";
+    },
+
+    tunnelTabLabel(t) {
+      const port = t.listenPort || 10808;
+      const remark = (t.name || "").trim() || "未命名";
+      return `${port} · ${remark}`;
+    },
+
+    selectTunnel(id) {
+      if (this.config.active_id === id) {
+        this.scrollActiveTabIntoView(id);
+        return;
+      }
+      this.config.active_id = id;
+      this.copiedTip = false;
+      this.scheduleSave();
+      this.scrollActiveTabIntoView(id);
+      if (this.logsExpanded) {
+        this.$nextTick(() => this.scrollLogsToBottom());
+      }
+    },
+
+    selectTunnelFromMenu(id) {
+      if (this.isDraggingTunnel) return;
+      this.tunnelMenuOpen = false;
+      this.selectTunnel(id);
+    },
+
+    startTunnelDrag(event, idx) {
+      if (event.button !== undefined && event.button !== 0) return;
+      this.dragIndex = idx;
+      this.dragOverIndex = idx;
+      this.dragOverPos = null;
+      this.isDraggingTunnel = true;
+
+      const onMove = (e) => {
+        const list = this.$refs.tunnelMenuList;
+        if (!list) return;
+
+        const listRect = list.getBoundingClientRect();
+        if (e.clientY < listRect.top + 24) {
+          list.scrollTop -= 8;
+        } else if (e.clientY > listRect.bottom - 24) {
+          list.scrollTop += 8;
+        }
+
+        const rows = list.querySelectorAll("[data-menu-idx]");
+        let bestIdx = this.dragIndex;
+        let bestPos = null;
+        let minDist = Infinity;
+
+        for (const row of rows) {
+          const rIdx = parseInt(row.getAttribute("data-menu-idx"), 10);
+          if (Number.isNaN(rIdx)) continue;
+          const rect = row.getBoundingClientRect();
+          const mid = rect.top + rect.height / 2;
+          const dist = Math.abs(e.clientY - mid);
+          if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+            bestIdx = rIdx;
+            bestPos = e.clientY < mid ? "before" : "after";
+            minDist = 0;
+            break;
+          }
+          if (dist < minDist) {
+            minDist = dist;
+            bestIdx = rIdx;
+            bestPos = e.clientY < mid ? "before" : "after";
+          }
+        }
+
+        this.dragOverIndex = bestIdx;
+        this.dragOverPos = bestPos;
+      };
+
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        this.commitTunnelDrag();
+        this.dragIndex = null;
+        this.dragOverIndex = null;
+        this.dragOverPos = null;
+        setTimeout(() => {
+          this.isDraggingTunnel = false;
+        }, 0);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+
+    isDropTarget(idx, pos) {
+      if (this.dragIndex === null || this.dragOverIndex !== idx || this.dragOverPos !== pos) {
+        return false;
+      }
+      if (idx === this.dragIndex) return false;
+      if (pos === "before" && idx === this.dragIndex + 1) return false;
+      if (pos === "after" && idx === this.dragIndex - 1) return false;
+      return true;
+    },
+
+    commitTunnelDrag() {
+      if (this.dragIndex === null || this.dragOverIndex === null || !this.dragOverPos) {
+        return;
+      }
+      let insertAt = this.dragOverPos === "after" ? this.dragOverIndex + 1 : this.dragOverIndex;
+      if (this.dragIndex < insertAt) {
+        insertAt -= 1;
+      }
+      if (insertAt === this.dragIndex || insertAt < 0 || insertAt >= this.config.tunnels.length) {
+        return;
+      }
+
+      const next = [...this.config.tunnels];
+      const [moved] = next.splice(this.dragIndex, 1);
+      next.splice(insertAt, 0, moved);
+      this.config.tunnels = next;
+      this.scheduleSave();
+      this.scrollActiveTabIntoView(this.config.active_id);
+    },
+
+    scrollActiveTabIntoView(id) {
+      const targetId = id || this.config.active_id;
+      this.$nextTick(() => {
+        const container = this.$refs.tabScroll;
+        if (!container) return;
+        const buttons = container.querySelectorAll("[data-tunnel-id]");
+        for (const btn of buttons) {
+          if (btn.getAttribute("data-tunnel-id") === targetId) {
+            btn.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+            break;
+          }
+        }
+      });
+    },
+
+    addTunnel() {
+      this.tunnelMenuOpen = false;
+      const nextPort = this.nextAvailablePort();
+      const newTun = this.createEmptyTunnel(this.config.tunnels.length + 1, nextPort);
+      this.config.tunnels.push(newTun);
+      this.config.active_id = newTun.id;
+      this.scheduleSave();
+      this.scrollActiveTabIntoView(newTun.id);
+    },
+
+    duplicateActiveTunnel() {
+      this.tunnelMenuOpen = false;
+      const src = this.activeTunnel;
+      const nextPort = this.nextAvailablePort();
+      const baseName = (src.name || "").trim() || "隧道";
+      const cloned = {
+        id: `tunnel-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        name: `${baseName} 副本`,
+        listenAddr: src.listenAddr,
+        listenPort: nextPort,
+        protocol: src.protocol,
+        hops: src.hops.map((h, i) => ({
+          ...h,
+          id: `hop-${Date.now()}-${i + 1}`,
+        })),
+      };
+      this.config.tunnels.push(cloned);
+      this.config.active_id = cloned.id;
+      this.scheduleSave();
+      this.scrollActiveTabIntoView(cloned.id);
+    },
+
+    removeActiveTunnel() {
+      if (this.config.tunnels.length <= 1 || this.isLocked) return;
+      const idx = this.config.tunnels.findIndex((t) => t.id === this.activeTunnel.id);
+      if (idx === -1) return;
+      this.config.tunnels.splice(idx, 1);
+      const nextIdx = Math.max(0, idx - 1);
+      this.config.active_id = this.config.tunnels[nextIdx].id;
+      this.scheduleSave();
+      this.scrollActiveTabIntoView(this.config.active_id);
     },
 
     toggleListenAddr() {
       if (this.isLocked) return;
-      this.config.listenAddr = this.isLanExposed ? "127.0.0.1" : "0.0.0.0";
+      this.activeTunnel.listenAddr = this.isLanExposed ? "127.0.0.1" : "0.0.0.0";
       this.scheduleSave();
     },
 
@@ -175,18 +472,23 @@ document.addEventListener("alpine:init", () => {
 
     buildPayload() {
       return {
-        listenAddr: this.config.listenAddr === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1",
-        listenPort: Math.max(1, Math.min(65535, parseInt(this.config.listenPort, 10) || 10808)),
-        protocol: this.config.protocol || "mixed",
-        hops: this.config.hops.map((h, i) => ({
-          id: h.id || `hop-${i + 1}`,
-          host: (h.host || "").trim(),
-          port: Math.max(1, Math.min(65535, parseInt(h.port, 10) || 22)),
-          username: (h.username || "root").trim() || "root",
-          authType: h.authType === "key" ? "key" : "password",
-          password: h.password || "",
-          keyPath: (h.keyPath || "").trim(),
-          passphrase: h.passphrase || "",
+        active_id: this.config.active_id,
+        tunnels: this.config.tunnels.map((t, tIdx) => ({
+          id: t.id || `tunnel-${tIdx + 1}`,
+          name: (t.name || "").trim(),
+          listenAddr: t.listenAddr === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1",
+          listenPort: Math.max(1, Math.min(65535, parseInt(t.listenPort, 10) || 10808)),
+          protocol: t.protocol || "mixed",
+          hops: t.hops.map((h, i) => ({
+            id: h.id || `hop-${tIdx + 1}-${i + 1}`,
+            host: (h.host || "").trim(),
+            port: Math.max(1, Math.min(65535, parseInt(h.port, 10) || 22)),
+            username: (h.username || "root").trim() || "root",
+            authType: h.authType === "key" ? "key" : "password",
+            password: h.password || "",
+            keyPath: (h.keyPath || "").trim(),
+            passphrase: h.passphrase || "",
+          })),
         })),
       };
     },
@@ -202,7 +504,7 @@ document.addEventListener("alpine:init", () => {
 
     addHop() {
       if (this.isLocked) return;
-      this.config.hops.push(this.createEmptyHop(this.config.hops.length + 1));
+      this.activeTunnel.hops.push(this.createEmptyHop(this.activeTunnel.hops.length + 1));
       this.scheduleSave();
       this.$nextTick(() => {
         const list = this.$refs.hopList;
@@ -211,19 +513,20 @@ document.addEventListener("alpine:init", () => {
     },
 
     removeHop(index) {
-      if (this.isLocked || this.config.hops.length <= 1) return;
-      this.config.hops.splice(index, 1);
+      if (this.isLocked || this.activeTunnel.hops.length <= 1) return;
+      this.activeTunnel.hops.splice(index, 1);
       this.scheduleSave();
     },
 
     moveHop(index, delta) {
       if (this.isLocked) return;
+      const hops = this.activeTunnel.hops;
       const target = index + delta;
-      if (target < 0 || target >= this.config.hops.length) return;
-      const copy = [...this.config.hops];
+      if (target < 0 || target >= hops.length) return;
+      const copy = [...hops];
       const [item] = copy.splice(index, 1);
       copy.splice(target, 0, item);
-      this.config.hops = copy;
+      this.activeTunnel.hops = copy;
       this.scheduleSave();
     },
 
@@ -257,10 +560,11 @@ document.addEventListener("alpine:init", () => {
 
     async toggleTunnel() {
       if (!window.go || !window.go.main || !window.go.main.App) return;
+      const tid = this.activeTunnel.id;
 
       if (this.isConnected || this.isConnecting) {
-        const snap = await window.go.main.App.Disconnect();
-        if (snap) this.applyStatus(snap);
+        const snap = await window.go.main.App.DisconnectTunnel(tid);
+        if (snap) this.applyTunnelStatus(snap);
         return;
       }
 
@@ -271,21 +575,36 @@ document.addEventListener("alpine:init", () => {
 
       const payload = this.buildPayload();
       try {
-        const snap = await window.go.main.App.Connect(payload);
-        if (snap) this.applyStatus(snap);
+        const snap = await window.go.main.App.ConnectTunnel(tid, payload);
+        if (snap) this.applyTunnelStatus(snap);
       } catch (err) {
-        // 后端会同步推送 error 状态，这里兜底更新提示
-        if (!this.status.lastError) {
-          this.status.state = "error";
-          this.status.lastError = String(err);
+        const prev = this.tunnelStatuses[tid] || this.defaultTunnelStatus(tid);
+        if (!prev.lastError) {
+          this.applyTunnelStatus({ ...prev, state: "error", lastError: String(err) });
         }
       }
     },
 
+    async connectAllTunnels() {
+      if (!window.go || !window.go.main || !window.go.main.App) return;
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      const gs = await window.go.main.App.ConnectAll(this.buildPayload());
+      if (gs) this.applyGlobalStatus(gs);
+    },
+
+    async disconnectAllTunnels() {
+      if (!window.go || !window.go.main || !window.go.main.App) return;
+      const gs = await window.go.main.App.DisconnectAll();
+      if (gs) this.applyGlobalStatus(gs);
+    },
+
     async copyEndpoint() {
-      if (!this.status.listenAddr) return;
+      if (!this.activeStatus.listenAddr) return;
       try {
-        await navigator.clipboard.writeText(this.status.listenAddr);
+        await navigator.clipboard.writeText(this.activeStatus.listenAddr);
         this.copiedTip = true;
         setTimeout(() => {
           this.copiedTip = false;
@@ -297,8 +616,8 @@ document.addEventListener("alpine:init", () => {
 
     async clearLogs() {
       if (!window.go || !window.go.main || !window.go.main.App) return;
-      const snap = await window.go.main.App.ClearLogs();
-      if (snap) this.applyStatus(snap);
+      const snap = await window.go.main.App.ClearTunnelLogs(this.activeTunnel.id);
+      if (snap) this.applyTunnelStatus(snap);
     },
 
     toggleLogs() {

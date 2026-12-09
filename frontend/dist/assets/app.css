@@ -92,6 +92,16 @@ body {
   background: rgba(148, 163, 184, 0.4);
 }
 
+/* 隐藏横向标签栏滚动条 */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* 翠绿呼吸灯动画 */
 @keyframes emerald-breathe {
   0%, 100% {

@@ -40,8 +40,38 @@ type HopConfig struct {
 	Passphrase string   `json:"passphrase"`
 }
 
-// AppConfig 描述 HopSock 全局配置。
+// TunnelConfig 描述单条独立的代理隧道配置（适配多隧道并发与按端口分流）。
+type TunnelConfig struct {
+	ID         string       `json:"id"`
+	Name       string       `json:"name"`
+	ListenAddr string       `json:"listenAddr"`
+	ListenPort int          `json:"listenPort"`
+	Protocol   ProtocolType `json:"protocol"`
+	Hops       []HopConfig  `json:"hops"`
+}
+
+// AppConfig 描述 HopSock 全局多隧道配置。
 type AppConfig struct {
+	ActiveID string         `json:"active_id"`
+	Tunnels  []TunnelConfig `json:"tunnels"`
+}
+
+// LoadWarning 记录配置加载过程中遇到的非致命告警（如跨设备凭据解密失败）。
+type LoadWarning struct {
+	TunnelID string
+	Message  string
+}
+
+// LoadMeta 汇总配置文件加载与自动迁移、自动加密升级状态。
+type LoadMeta struct {
+	Path              string
+	MigratedLegacy    bool
+	EncryptedUpgraded bool
+	Warnings          []LoadWarning
+}
+
+// legacyAppConfig 用于兼容并自动迁移旧版单隧道 hopsock.json。
+type legacyAppConfig struct {
 	ListenAddr string       `json:"listenAddr"`
 	ListenPort int          `json:"listenPort"`
 	Protocol   ProtocolType `json:"protocol"`
@@ -50,8 +80,41 @@ type AppConfig struct {
 
 var saveMu sync.Mutex
 
-// ConfigPath 返回与当前可执行文件同目录的 hopsock.json 绝对路径。
+// Clone 返回 AppConfig 的完整深拷贝，确保加密序列化过程不污染内存明文副本。
+func (c AppConfig) Clone() AppConfig {
+	out := AppConfig{
+		ActiveID: c.ActiveID,
+		Tunnels:  make([]TunnelConfig, len(c.Tunnels)),
+	}
+	for i, t := range c.Tunnels {
+		tCopy := t
+		tCopy.Hops = make([]HopConfig, len(t.Hops))
+		copy(tCopy.Hops, t.Hops)
+		out.Tunnels[i] = tCopy
+	}
+	return out
+}
+
+// ConfigDir 返回用户家目录下的 ~/.hopsock 配置目录。
+func ConfigDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("解析用户主目录失败: %w", err)
+	}
+	return filepath.Join(home, ".hopsock"), nil
+}
+
+// ConfigPath 返回 ~/.hopsock/hopsock.json 绝对路径。
 func ConfigPath() (string, error) {
+	dir, err := ConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "hopsock.json"), nil
+}
+
+// LegacyConfigPath 返回旧版二进制同级目录下的 hopsock.json 路径（仅用于首次迁移）。
+func LegacyConfigPath() (string, error) {
 	exePath, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("解析可执行文件路径失败: %w", err)
@@ -59,19 +122,30 @@ func ConfigPath() (string, error) {
 	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
 		exePath = resolved
 	}
-	dir := filepath.Dir(exePath)
-	return filepath.Join(dir, "hopsock.json"), nil
+	return filepath.Join(filepath.Dir(exePath), "hopsock.json"), nil
 }
 
-// DefaultConfig 返回首次运行时的默认配置（包含 1 个默认跳板节点）。
-func DefaultConfig() AppConfig {
-	return AppConfig{
+// DefaultTunnel 返回一条默认隧道配置。
+func DefaultTunnel(index, port int) TunnelConfig {
+	if index < 1 {
+		index = 1
+	}
+	if port < 1 || port > 65535 {
+		port = 10808
+	}
+	name := fmt.Sprintf("隧道 %d", index)
+	if index == 1 {
+		name = "默认隧道"
+	}
+	return TunnelConfig{
+		ID:         fmt.Sprintf("tunnel-%d", index),
+		Name:       name,
 		ListenAddr: "127.0.0.1",
-		ListenPort: 10808,
+		ListenPort: port,
 		Protocol:   ProtoMixed,
 		Hops: []HopConfig{
 			{
-				ID:       "hop-1",
+				ID:       fmt.Sprintf("hop-%d-1", index),
 				Host:     "",
 				Port:     22,
 				Username: "root",
@@ -81,34 +155,60 @@ func DefaultConfig() AppConfig {
 	}
 }
 
-// Normalize 对配置进行默认值兜底与字段规范化。
-func (c *AppConfig) Normalize() {
-	addr := strings.TrimSpace(c.ListenAddr)
+// DefaultConfig 返回首次运行时的默认多隧道配置（包含 1 条默认隧道）。
+func DefaultConfig() AppConfig {
+	t := DefaultTunnel(1, 10808)
+	return AppConfig{
+		ActiveID: t.ID,
+		Tunnels:  []TunnelConfig{t},
+	}
+}
+
+// Normalize 对单条隧道配置进行默认值兜底与字段规范化。
+func (t *TunnelConfig) Normalize(fallbackIdx int) {
+	if fallbackIdx < 1 {
+		fallbackIdx = 1
+	}
+	t.ID = strings.TrimSpace(t.ID)
+	if t.ID == "" {
+		t.ID = fmt.Sprintf("tunnel-%d", fallbackIdx)
+	}
+	t.Name = strings.TrimSpace(t.Name)
+
+	addr := strings.TrimSpace(t.ListenAddr)
 	if addr != "0.0.0.0" {
 		addr = "127.0.0.1"
 	}
-	c.ListenAddr = addr
+	t.ListenAddr = addr
 
-	if c.ListenPort <= 0 || c.ListenPort > 65535 {
-		c.ListenPort = 10808
+	if t.ListenPort <= 0 || t.ListenPort > 65535 {
+		t.ListenPort = 10808
 	}
 
-	switch c.Protocol {
+	switch t.Protocol {
 	case ProtoMixed, ProtoSOCKS5, ProtoHTTP, ProtoSOCKS4:
 	default:
-		c.Protocol = ProtoMixed
+		t.Protocol = ProtoMixed
 	}
 
-	if len(c.Hops) == 0 {
-		c.Hops = DefaultConfig().Hops
+	if len(t.Hops) == 0 {
+		t.Hops = []HopConfig{
+			{
+				ID:       fmt.Sprintf("hop-%s-1", t.ID),
+				Host:     "",
+				Port:     22,
+				Username: "root",
+				AuthType: AuthPassword,
+			},
+		}
 		return
 	}
 
-	for i := range c.Hops {
-		h := &c.Hops[i]
+	for i := range t.Hops {
+		h := &t.Hops[i]
 		h.ID = strings.TrimSpace(h.ID)
 		if h.ID == "" {
-			h.ID = fmt.Sprintf("hop-%d", i+1)
+			h.ID = fmt.Sprintf("hop-%s-%d", t.ID, i+1)
 		}
 		h.Host = strings.TrimSpace(h.Host)
 		if h.Port <= 0 || h.Port > 65535 {
@@ -125,15 +225,57 @@ func (c *AppConfig) Normalize() {
 	}
 }
 
+// Normalize 对全局多隧道配置进行规范化、ID 去重及 ActiveID 兜底。
+func (c *AppConfig) Normalize() {
+	if len(c.Tunnels) == 0 {
+		*c = DefaultConfig()
+		return
+	}
+
+	seenIDs := make(map[string]struct{}, len(c.Tunnels))
+	for i := range c.Tunnels {
+		c.Tunnels[i].Normalize(i + 1)
+		id := c.Tunnels[i].ID
+		if _, dup := seenIDs[id]; dup {
+			suffix := i + 1
+			for {
+				candidate := fmt.Sprintf("%s-%d", id, suffix)
+				if _, exists := seenIDs[candidate]; !exists {
+					c.Tunnels[i].ID = candidate
+					id = candidate
+					break
+				}
+				suffix++
+			}
+		}
+		seenIDs[id] = struct{}{}
+	}
+
+	c.ActiveID = strings.TrimSpace(c.ActiveID)
+	if _, ok := seenIDs[c.ActiveID]; !ok {
+		c.ActiveID = c.Tunnels[0].ID
+	}
+}
+
+// FindTunnel 按 ID 查找隧道配置。
+func (c AppConfig) FindTunnel(id string) (TunnelConfig, bool) {
+	for _, t := range c.Tunnels {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return TunnelConfig{}, false
+}
+
 // ValidateForConnect 在启动隧道前校验所有必填项与端口范围。
-func (c AppConfig) ValidateForConnect() error {
-	if c.ListenPort < 1 || c.ListenPort > 65535 {
+func (t TunnelConfig) ValidateForConnect() error {
+	if t.ListenPort < 1 || t.ListenPort > 65535 {
 		return fmt.Errorf("本地监听端口必须在 1~65535 之间")
 	}
-	if len(c.Hops) == 0 {
+	if len(t.Hops) == 0 {
 		return fmt.Errorf("请至少添加 1 个 SSH 跳板节点")
 	}
-	for i, h := range c.Hops {
+	for i, h := range t.Hops {
 		idx := i + 1
 		if strings.TrimSpace(h.Host) == "" {
 			return fmt.Errorf("第 #%d 跳的主机 IP / 域名不能为空", idx)
@@ -151,42 +293,179 @@ func (c AppConfig) ValidateForConnect() error {
 	return nil
 }
 
-// Load 从可执行文件同目录的 hopsock.json 读取配置；若不存在则自动创建默认配置。
-func Load() (AppConfig, string, error) {
-	path, err := ConfigPath()
+// Load 从 ~/.hopsock/hopsock.json 读取配置（自动解密），并支持老版配置迁移与明文原地加密升级。
+func Load() (AppConfig, LoadMeta, error) {
+	targetPath, err := ConfigPath()
 	if err != nil {
-		def := DefaultConfig()
-		return def, "", err
+		return DefaultConfig(), LoadMeta{}, err
 	}
-	cfg, err := LoadFromFile(path)
-	return cfg, path, err
+	legacyPath, _ := LegacyConfigPath()
+	cfg, meta, err := LoadWithMigration(targetPath, legacyPath)
+	meta.Path = targetPath
+	return cfg, meta, err
 }
 
-// LoadFromFile 从指定路径加载配置；文件不存在时自动生成默认配置文件。
-func LoadFromFile(path string) (AppConfig, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			def := DefaultConfig()
-			if saveErr := SaveToFile(path, def); saveErr != nil {
-				return def, fmt.Errorf("初始化默认配置文件失败: %w", saveErr)
-			}
-			return def, nil
+// LoadWithMigration 加载目标配置文件；自动解密凭据、迁移旧版单隧道配置并将老明文升级为密文。
+func LoadWithMigration(targetPath, legacyPath string) (AppConfig, LoadMeta, error) {
+	meta := LoadMeta{Path: targetPath}
+
+	data, err := os.ReadFile(targetPath)
+	if err == nil {
+		cfg, upgradedLegacy, parseErr := parseAppOrLegacyConfig(data)
+		if parseErr != nil {
+			return DefaultConfig(), meta, fmt.Errorf("解析配置文件失败: %w", parseErr)
 		}
-		def := DefaultConfig()
-		return def, fmt.Errorf("读取配置文件失败: %w", err)
+		meta.MigratedLegacy = upgradedLegacy
+
+		hasPlaintext, warnings := decryptConfigSecrets(&cfg)
+		meta.Warnings = warnings
+
+		if hasPlaintext || upgradedLegacy {
+			if saveErr := SaveToFile(targetPath, cfg); saveErr == nil && hasPlaintext {
+				meta.EncryptedUpgraded = true
+			}
+		}
+		return cfg, meta, nil
 	}
 
-	var cfg AppConfig
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		def := DefaultConfig()
-		return def, fmt.Errorf("解析配置文件失败: %w", err)
+	if !errors.Is(err, os.ErrNotExist) {
+		return DefaultConfig(), meta, fmt.Errorf("读取配置文件失败: %w", err)
+	}
+
+	// ~/.hopsock/hopsock.json 不存在时，检查旧版二进制同级目录 hopsock.json
+	if legacyPath != "" && !pathsEqual(targetPath, legacyPath) {
+		if legacyData, legErr := os.ReadFile(legacyPath); legErr == nil {
+			cfg, _, parseErr := parseAppOrLegacyConfig(legacyData)
+			if parseErr == nil {
+				meta.MigratedLegacy = true
+				hasPlaintext, warnings := decryptConfigSecrets(&cfg)
+				meta.Warnings = warnings
+				if saveErr := SaveToFile(targetPath, cfg); saveErr != nil {
+					return cfg, meta, fmt.Errorf("迁移旧版配置保存失败: %w", saveErr)
+				}
+				if hasPlaintext {
+					meta.EncryptedUpgraded = true
+				}
+				return cfg, meta, nil
+			}
+		}
+	}
+
+	def := DefaultConfig()
+	if saveErr := SaveToFile(targetPath, def); saveErr != nil {
+		return def, meta, fmt.Errorf("初始化默认配置文件失败: %w", saveErr)
+	}
+	return def, meta, nil
+}
+
+func decryptConfigSecrets(cfg *AppConfig) (hasPlaintext bool, warnings []LoadWarning) {
+	for ti := range cfg.Tunnels {
+		tun := &cfg.Tunnels[ti]
+		tunLabel := tun.Name
+		if tunLabel == "" {
+			tunLabel = fmt.Sprintf("端口 %d", tun.ListenPort)
+		}
+		for hi := range tun.Hops {
+			hop := &tun.Hops[hi]
+			if hop.Password != "" {
+				plain, wasEnc, err := DecryptSecret(hop.Password)
+				if err != nil {
+					hop.Password = ""
+					warnings = append(warnings, LoadWarning{
+						TunnelID: tun.ID,
+						Message:  fmt.Sprintf("隧道「%s」第 #%d 跳密码解密失败（可能来自其他设备），已置空请重新输入", tunLabel, hi+1),
+					})
+				} else {
+					hop.Password = plain
+					if !wasEnc {
+						hasPlaintext = true
+					}
+				}
+			}
+			if hop.Passphrase != "" {
+				plain, wasEnc, err := DecryptSecret(hop.Passphrase)
+				if err != nil {
+					hop.Passphrase = ""
+					warnings = append(warnings, LoadWarning{
+						TunnelID: tun.ID,
+						Message:  fmt.Sprintf("隧道「%s」第 #%d 跳私钥 Passphrase 解密失败（可能来自其他设备），已置空请重新输入", tunLabel, hi+1),
+					})
+				} else {
+					hop.Passphrase = plain
+					if !wasEnc {
+						hasPlaintext = true
+					}
+				}
+			}
+		}
+	}
+	return hasPlaintext, warnings
+}
+
+func encryptConfigSecrets(cfg *AppConfig) error {
+	for ti := range cfg.Tunnels {
+		for hi := range cfg.Tunnels[ti].Hops {
+			hop := &cfg.Tunnels[ti].Hops[hi]
+			if hop.Password != "" {
+				enc, err := EncryptSecret(hop.Password)
+				if err != nil {
+					return err
+				}
+				hop.Password = enc
+			}
+			if hop.Passphrase != "" {
+				enc, err := EncryptSecret(hop.Passphrase)
+				if err != nil {
+					return err
+				}
+				hop.Passphrase = enc
+			}
+		}
+	}
+	return nil
+}
+
+func parseAppOrLegacyConfig(data []byte) (AppConfig, bool, error) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return AppConfig{}, false, err
+	}
+
+	if _, hasTunnels := raw["tunnels"]; hasTunnels {
+		var cfg AppConfig
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return AppConfig{}, false, err
+		}
+		cfg.Normalize()
+		return cfg, false, nil
+	}
+
+	var leg legacyAppConfig
+	if err := json.Unmarshal(data, &leg); err != nil {
+		return AppConfig{}, false, err
+	}
+	t := TunnelConfig{
+		ID:         "tunnel-1",
+		Name:       "默认隧道",
+		ListenAddr: leg.ListenAddr,
+		ListenPort: leg.ListenPort,
+		Protocol:   leg.Protocol,
+		Hops:       leg.Hops,
+	}
+	cfg := AppConfig{
+		ActiveID: t.ID,
+		Tunnels:  []TunnelConfig{t},
 	}
 	cfg.Normalize()
-	return cfg, nil
+	return cfg, true, nil
 }
 
-// Save 将配置保存至可执行文件同目录的 hopsock.json。
+func pathsEqual(a, b string) bool {
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	return strings.EqualFold(ca, cb)
+}
+
+// Save 将配置深拷贝并加密敏感凭据后保存至 ~/.hopsock/hopsock.json。
 func Save(cfg AppConfig) error {
 	path, err := ConfigPath()
 	if err != nil {
@@ -195,11 +474,15 @@ func Save(cfg AppConfig) error {
 	return SaveToFile(path, cfg)
 }
 
-// SaveToFile 使用互斥锁与临时文件原子写入指定路径。
+// SaveToFile 深拷贝配置、加密敏感凭据并使用 0700 目录与 0600 临时文件原子写入。
 func SaveToFile(path string, cfg AppConfig) error {
-	cfg.Normalize()
+	toSave := cfg.Clone()
+	toSave.Normalize()
+	if err := encryptConfigSecrets(&toSave); err != nil {
+		return fmt.Errorf("加密敏感凭据失败: %w", err)
+	}
 
-	data, err := json.MarshalIndent(cfg, "", "  ")
+	data, err := json.MarshalIndent(toSave, "", "  ")
 	if err != nil {
 		return fmt.Errorf("序列化配置失败: %w", err)
 	}
@@ -209,7 +492,7 @@ func SaveToFile(path string, cfg AppConfig) error {
 	defer saveMu.Unlock()
 
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("创建配置目录失败: %w", err)
 	}
 

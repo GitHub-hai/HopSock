@@ -18,7 +18,7 @@ import (
 	"hopsock/internal/sshchain"
 )
 
-// ConnState 表示隧道运行状态。
+// ConnState 表示单条隧道的运行状态。
 type ConnState string
 
 const (
@@ -30,33 +30,43 @@ const (
 
 // LogEntry 表示单条精简运行日志。
 type LogEntry struct {
-	Time    string `json:"time"`
-	Level   string `json:"level"`
-	Message string `json:"message"`
+	Time     string `json:"time"`
+	Level    string `json:"level"`
+	Message  string `json:"message"`
+	TunnelID string `json:"tunnelId,omitempty"`
 }
 
-// StatusSnapshot 汇总当前运行状态、监听端点、错误信息和日志。
-type StatusSnapshot struct {
+// TunnelStatus 汇总单条隧道的实时状态、监听端点、错误信息和日志。
+type TunnelStatus struct {
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
 	State      ConnState  `json:"state"`
 	HopCount   int        `json:"hopCount"`
 	ListenAddr string     `json:"listenAddr"`
+	ListenPort int        `json:"listenPort"`
 	Protocol   string     `json:"protocol"`
 	Summary    string     `json:"summary"`
 	LastError  string     `json:"lastError"`
-	ConfigPath string     `json:"configPath"`
 	Logs       []LogEntry `json:"logs"`
 }
 
-// App 负责绑定前端调用并协调 config / sshchain / proxy 生命周期。
-type App struct {
-	ctx        context.Context
-	mu         sync.Mutex
-	cfg        config.AppConfig
-	configPath string
+// GlobalStatus 汇总所有隧道状态与运行计数。
+type GlobalStatus struct {
+	RunningCount int                     `json:"runningCount"`
+	ConfigPath   string                  `json:"configPath"`
+	Tunnels      map[string]TunnelStatus `json:"tunnels"`
+	GlobalLogs   []LogEntry              `json:"globalLogs"`
+}
 
+// TunnelInstance 维护单条隧道独立隔离的运行时资源与状态。
+type TunnelInstance struct {
+	mu           sync.Mutex
+	id           string
+	name         string
 	state        ConnState
 	hopCount     int
 	listenAddr   string
+	listenPort   int
 	protocol     string
 	summary      string
 	lastError    string
@@ -67,71 +77,215 @@ type App struct {
 	sessionToken uint64
 }
 
+func newTunnelInstance(t config.TunnelConfig) *TunnelInstance {
+	return &TunnelInstance{
+		id:         t.ID,
+		name:       t.Name,
+		state:      StateDisconnected,
+		listenPort: t.ListenPort,
+		protocol:   string(t.Protocol),
+		summary:    "就绪，配置跳板后点击启动代理隧道",
+	}
+}
+
+func (inst *TunnelInstance) snapshotLocked() TunnelStatus {
+	logsCopy := make([]LogEntry, len(inst.logs))
+	copy(logsCopy, inst.logs)
+	return TunnelStatus{
+		ID:         inst.id,
+		Name:       inst.name,
+		State:      inst.state,
+		HopCount:   inst.hopCount,
+		ListenAddr: inst.listenAddr,
+		ListenPort: inst.listenPort,
+		Protocol:   inst.protocol,
+		Summary:    inst.summary,
+		LastError:  inst.lastError,
+		Logs:       logsCopy,
+	}
+}
+
+// App 负责绑定前端调用并协调多隧道并发实例的生命周期。
+type App struct {
+	ctx        context.Context
+	mu         sync.Mutex
+	cfg        config.AppConfig
+	configPath string
+	instances  map[string]*TunnelInstance
+	globalLogs []LogEntry
+}
+
 // NewApp 创建 HopSock 应用实例。
 func NewApp() *App {
+	cfg := config.DefaultConfig()
+	instances := make(map[string]*TunnelInstance, len(cfg.Tunnels))
+	for _, t := range cfg.Tunnels {
+		instances[t.ID] = newTunnelInstance(t)
+	}
 	return &App{
-		cfg:     config.DefaultConfig(),
-		state:   StateDisconnected,
-		summary: "就绪，配置跳板后点击启动代理隧道",
+		cfg:       cfg,
+		instances: instances,
 	}
 }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
-	cfg, path, err := config.Load()
+	cfg, meta, err := config.Load()
 
 	a.mu.Lock()
 	a.cfg = cfg
-	a.configPath = path
+	a.configPath = meta.Path
+	a.syncInstancesLocked(cfg)
 	a.mu.Unlock()
 
 	if err != nil {
-		a.appendLog("warn", "加载配置异常，已回退默认配置: "+err.Error())
+		a.appendGlobalLog("warn", "加载配置异常，已回退默认配置: "+err.Error())
 	} else {
-		a.appendLog("info", "已加载配置文件: "+path)
+		if meta.MigratedLegacy {
+			a.appendGlobalLog("success", "已自动将旧版配置迁移至: "+meta.Path)
+		} else {
+			a.appendGlobalLog("info", "已加载配置文件: "+meta.Path)
+		}
+		if meta.EncryptedUpgraded {
+			a.appendGlobalLog("success", "已自动将配置中的敏感凭据升级为加密存储 (enc:v1)")
+		}
 	}
-	a.emitStatus()
+
+	for _, w := range meta.Warnings {
+		a.appendGlobalLog("warn", w.Message)
+		a.mu.Lock()
+		inst := a.instances[w.TunnelID]
+		a.mu.Unlock()
+		if inst != nil {
+			inst.mu.Lock()
+			inst.summary = w.Message
+			inst.mu.Unlock()
+			a.appendTunnelLog(inst, "warn", w.Message)
+		}
+	}
+
+	a.emitGlobalStatus()
 }
 
 func (a *App) shutdown(ctx context.Context) {
-	a.Disconnect()
+	a.DisconnectAll()
 }
 
-// GetConfig 返回当前持久化的配置。
+// syncInstancesLocked 确保 instances 映射与当前配置中的隧道列表保持同步（加锁顺序：a.mu -> inst.mu）。
+func (a *App) syncInstancesLocked(cfg config.AppConfig) {
+	activeIDs := make(map[string]struct{}, len(cfg.Tunnels))
+	for _, t := range cfg.Tunnels {
+		activeIDs[t.ID] = struct{}{}
+		inst, exists := a.instances[t.ID]
+		if !exists {
+			a.instances[t.ID] = newTunnelInstance(t)
+			continue
+		}
+		inst.mu.Lock()
+		inst.name = t.Name
+		if inst.state == StateDisconnected || inst.state == StateError {
+			inst.listenPort = t.ListenPort
+			inst.protocol = string(t.Protocol)
+		}
+		inst.mu.Unlock()
+	}
+
+	// 清理已从配置移除且未在运行的孤立实例
+	for id, inst := range a.instances {
+		if _, keep := activeIDs[id]; keep {
+			continue
+		}
+		inst.mu.Lock()
+		busy := inst.state == StateConnecting || inst.state == StateConnected
+		inst.mu.Unlock()
+		if !busy {
+			delete(a.instances, id)
+		}
+	}
+}
+
+func (a *App) getOrCreateInstance(t config.TunnelConfig) *TunnelInstance {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	inst, exists := a.instances[t.ID]
+	if !exists {
+		inst = newTunnelInstance(t)
+		a.instances[t.ID] = inst
+	}
+	return inst
+}
+
+// GetConfig 返回当前持久化的多隧道配置。
 func (a *App) GetConfig() config.AppConfig {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.cfg
 }
 
-// SaveConfig 规范化并保存配置到可执行文件同目录的 hopsock.json。
+// SaveConfig 规范化并保存配置到 ~/.hopsock/hopsock.json。
 func (a *App) SaveConfig(cfg config.AppConfig) error {
 	cfg.Normalize()
 	if err := config.Save(cfg); err != nil {
-		a.appendLog("error", "保存配置失败: "+err.Error())
+		a.appendGlobalLog("error", "保存配置失败: "+err.Error())
 		return err
 	}
 	a.mu.Lock()
 	a.cfg = cfg
+	a.syncInstancesLocked(cfg)
 	a.mu.Unlock()
 	return nil
 }
 
-// GetStatus 返回当前状态快照与日志列表。
-func (a *App) GetStatus() StatusSnapshot {
+// GetAllStatus 返回全部隧道的实时状态映射与运行计数。
+func (a *App) GetAllStatus() GlobalStatus {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.snapshotLocked()
-}
-
-// ClearLogs 清空日志缓冲并通知前端刷新。
-func (a *App) ClearLogs() StatusSnapshot {
-	a.mu.Lock()
-	a.logs = nil
-	snap := a.snapshotLocked()
+	cfg := a.cfg
+	configPath := a.configPath
+	instList := make([]*TunnelInstance, 0, len(a.instances))
+	for _, t := range cfg.Tunnels {
+		if inst, ok := a.instances[t.ID]; ok {
+			instList = append(instList, inst)
+		}
+	}
+	gLogs := make([]LogEntry, len(a.globalLogs))
+	copy(gLogs, a.globalLogs)
 	a.mu.Unlock()
 
-	a.emitStatus()
+	tunnels := make(map[string]TunnelStatus, len(instList))
+	runningCount := 0
+	for _, inst := range instList {
+		inst.mu.Lock()
+		snap := inst.snapshotLocked()
+		inst.mu.Unlock()
+		if snap.State == StateConnected {
+			runningCount++
+		}
+		tunnels[snap.ID] = snap
+	}
+
+	return GlobalStatus{
+		RunningCount: runningCount,
+		ConfigPath:   configPath,
+		Tunnels:      tunnels,
+		GlobalLogs:   gLogs,
+	}
+}
+
+// ClearTunnelLogs 清空指定隧道的日志缓冲并通知前端刷新。
+func (a *App) ClearTunnelLogs(tunnelID string) TunnelStatus {
+	a.mu.Lock()
+	inst := a.instances[tunnelID]
+	a.mu.Unlock()
+	if inst == nil {
+		return TunnelStatus{ID: tunnelID, State: StateDisconnected}
+	}
+
+	inst.mu.Lock()
+	inst.logs = nil
+	snap := inst.snapshotLocked()
+	inst.mu.Unlock()
+
+	a.emitTunnelStatus(snap)
 	return snap
 }
 
@@ -160,168 +314,293 @@ func (a *App) SelectPrivateKeyFile() (string, error) {
 	return selected, nil
 }
 
-// Connect 保存配置、按顺序建立多级 SSH 链式隧道并启动本地代理监听。
-func (a *App) Connect(cfg config.AppConfig) (StatusSnapshot, error) {
+// ConnectTunnel 保存配置后启动指定 ID 的隧道实例（互不影响其他运行中的隧道）。
+func (a *App) ConnectTunnel(tunnelID string, cfg config.AppConfig) (TunnelStatus, error) {
 	cfg.Normalize()
 	if err := config.Save(cfg); err != nil {
-		a.appendLog("warn", "自动保存配置失败: "+err.Error())
+		a.appendGlobalLog("warn", "自动保存配置失败: "+err.Error())
 	}
 
-	if err := cfg.ValidateForConnect(); err != nil {
-		a.mu.Lock()
-		a.cfg = cfg
-		a.state = StateError
-		a.lastError = err.Error()
-		a.summary = err.Error()
-		snap := a.snapshotLocked()
-		a.mu.Unlock()
+	a.mu.Lock()
+	a.cfg = cfg
+	a.syncInstancesLocked(cfg)
+	a.mu.Unlock()
 
-		a.appendLog("error", err.Error())
-		a.emitStatus()
+	target, ok := cfg.FindTunnel(tunnelID)
+	if !ok {
+		err := fmt.Errorf("未找到 ID 为 %q 的隧道配置", tunnelID)
+		return TunnelStatus{ID: tunnelID, State: StateError, LastError: err.Error(), Summary: err.Error()}, err
+	}
+	return a.connectSingleTunnel(target)
+}
+
+func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, error) {
+	inst := a.getOrCreateInstance(target)
+
+	if err := target.ValidateForConnect(); err != nil {
+		inst.mu.Lock()
+		inst.name = target.Name
+		inst.state = StateError
+		inst.lastError = err.Error()
+		inst.summary = err.Error()
+		snap := inst.snapshotLocked()
+		inst.mu.Unlock()
+
+		a.appendTunnelLog(inst, "error", err.Error())
+		a.emitTunnelStatus(snap)
+		a.emitGlobalStatus()
 		return snap, err
 	}
 
-	// 清理可能存在的旧连接
-	a.teardownActive()
+	// 清理该隧道自身可能残留的旧连接（绝不触碰其他隧道）
+	a.teardownInstance(inst)
 
 	dialCtx, cancelDial := context.WithCancel(context.Background())
 
+	// 持 a.mu 原子检查端口冲突并预占 StateConnecting，防止并发启动同端口冲突
 	a.mu.Lock()
-	a.sessionToken++
-	token := a.sessionToken
-	a.cfg = cfg
-	a.cancelDial = cancelDial
-	a.state = StateConnecting
-	a.hopCount = len(cfg.Hops)
-	a.listenAddr = net.JoinHostPort(cfg.ListenAddr, strconv.Itoa(cfg.ListenPort))
-	a.protocol = string(cfg.Protocol)
-	a.lastError = ""
-	a.summary = fmt.Sprintf("正在建立 %d 级 SSH 跳板链路...", len(cfg.Hops))
+	for otherID, other := range a.instances {
+		if otherID == target.ID {
+			continue
+		}
+		other.mu.Lock()
+		busy := other.state == StateConnecting || other.state == StateConnected
+		otherPort := other.listenPort
+		otherName := other.name
+		other.mu.Unlock()
+
+		if busy && otherPort == target.ListenPort {
+			a.mu.Unlock()
+			cancelDial()
+
+			if otherName == "" {
+				otherName = otherID
+			}
+			err := fmt.Errorf("本地端口 %d 已被运行中的隧道「%s」占用，请先更换端口或断开原隧道", target.ListenPort, otherName)
+
+			inst.mu.Lock()
+			inst.name = target.Name
+			inst.state = StateError
+			inst.lastError = err.Error()
+			inst.summary = err.Error()
+			snap := inst.snapshotLocked()
+			inst.mu.Unlock()
+
+			a.appendTunnelLog(inst, "error", err.Error())
+			a.emitTunnelStatus(snap)
+			a.emitGlobalStatus()
+			return snap, err
+		}
+	}
+
+	inst.mu.Lock()
+	inst.sessionToken++
+	token := inst.sessionToken
+	inst.name = target.Name
+	inst.cancelDial = cancelDial
+	inst.state = StateConnecting
+	inst.hopCount = len(target.Hops)
+	inst.listenPort = target.ListenPort
+	inst.listenAddr = net.JoinHostPort(target.ListenAddr, strconv.Itoa(target.ListenPort))
+	inst.protocol = string(target.Protocol)
+	inst.lastError = ""
+	inst.summary = fmt.Sprintf("正在建立 %d 级 SSH 跳板链路...", len(target.Hops))
+	connectingSnap := inst.snapshotLocked()
+	inst.mu.Unlock()
 	a.mu.Unlock()
 
-	a.appendLog("info", fmt.Sprintf("开始建立 %d 跳隧道，目标本地代理 %s (%s)", len(cfg.Hops), a.listenAddr, cfg.Protocol))
-	a.emitStatus()
+	a.appendTunnelLog(inst, "info", fmt.Sprintf("开始建立 %d 跳隧道，本地监听 %s (%s)", len(target.Hops), connectingSnap.ListenAddr, target.Protocol))
+	a.emitTunnelStatus(connectingSnap)
+	a.emitGlobalStatus()
 
-	chain, err := sshchain.Connect(dialCtx, cfg.Hops, sshchain.Options{
+	chain, err := sshchain.Connect(dialCtx, target.Hops, sshchain.Options{
 		DialTimeout:       10 * time.Second,
 		KeepAliveInterval: 15 * time.Second,
 		KeepAliveTimeout:  10 * time.Second,
 		KeepAliveMaxMiss:  3,
 		OnLog: func(level, msg string) {
-			a.appendLog(level, msg)
+			a.appendTunnelLog(inst, level, msg)
 		},
 		OnDisconnect: func(hopIdx int, discErr error) {
-			a.handleUnexpectedDisconnect(token, hopIdx, discErr)
+			a.handleUnexpectedDisconnect(inst, token, hopIdx, discErr)
 		},
 	})
 	cancelDial()
 
 	if err != nil {
-		// 若用户已主动取消，则保持 Disconnect 的状态
-		a.mu.Lock()
-		if a.sessionToken != token || a.state == StateDisconnected {
-			snap := a.snapshotLocked()
-			a.mu.Unlock()
+		inst.mu.Lock()
+		if inst.sessionToken != token || inst.state == StateDisconnected {
+			snap := inst.snapshotLocked()
+			inst.mu.Unlock()
 			return snap, errors.New("连接已取消")
 		}
-		a.cancelDial = nil
-		a.state = StateError
-		a.hopCount = 0
-		a.lastError = err.Error()
-		a.summary = err.Error()
-		snap := a.snapshotLocked()
-		a.mu.Unlock()
+		inst.cancelDial = nil
+		inst.state = StateError
+		inst.hopCount = 0
+		inst.lastError = err.Error()
+		inst.summary = err.Error()
+		snap := inst.snapshotLocked()
+		inst.mu.Unlock()
 
-		a.appendLog("error", err.Error())
-		a.emitStatus()
+		a.appendTunnelLog(inst, "error", err.Error())
+		a.emitTunnelStatus(snap)
+		a.emitGlobalStatus()
 		return snap, err
 	}
 
-	// 再次检查拨号期间是否被用户取消
-	a.mu.Lock()
-	if a.sessionToken != token {
-		a.mu.Unlock()
+	// 检查拨号期间是否被主动取消
+	inst.mu.Lock()
+	if inst.sessionToken != token {
+		snap := inst.snapshotLocked()
+		inst.mu.Unlock()
 		chain.Close()
-		return a.GetStatus(), errors.New("连接已取消")
+		return snap, errors.New("连接已取消")
 	}
-	a.mu.Unlock()
+	inst.mu.Unlock()
 
-	srv, err := proxy.Start(cfg.ListenAddr, cfg.ListenPort, cfg.Protocol, chain.DialContext, func(level, msg string) {
-		a.appendLog(level, msg)
+	srv, err := proxy.Start(target.ListenAddr, target.ListenPort, target.Protocol, chain.DialContext, func(level, msg string) {
+		a.appendTunnelLog(inst, level, msg)
 	})
 	if err != nil {
 		chain.Close()
-		a.mu.Lock()
-		a.cancelDial = nil
-		a.state = StateError
-		a.hopCount = 0
-		a.lastError = err.Error()
-		a.summary = err.Error()
-		snap := a.snapshotLocked()
-		a.mu.Unlock()
+		inst.mu.Lock()
+		inst.cancelDial = nil
+		inst.state = StateError
+		inst.hopCount = 0
+		inst.lastError = err.Error()
+		inst.summary = err.Error()
+		snap := inst.snapshotLocked()
+		inst.mu.Unlock()
 
-		a.appendLog("error", err.Error())
-		a.emitStatus()
+		a.appendTunnelLog(inst, "error", err.Error())
+		a.emitTunnelStatus(snap)
+		a.emitGlobalStatus()
 		return snap, err
 	}
 
-	a.mu.Lock()
-	if a.sessionToken != token {
-		a.mu.Unlock()
+	inst.mu.Lock()
+	if inst.sessionToken != token {
+		snap := inst.snapshotLocked()
+		inst.mu.Unlock()
 		srv.Close()
 		chain.Close()
-		return a.GetStatus(), nil
+		return snap, nil
 	}
-	a.cancelDial = nil
-	a.chain = chain
-	a.proxySrv = srv
-	a.state = StateConnected
-	a.hopCount = chain.HopCount()
-	a.listenAddr = srv.Addr()
-	a.protocol = string(cfg.Protocol)
-	a.lastError = ""
-	a.summary = fmt.Sprintf("代理运行中 · %d 跳隧道 · %s", a.hopCount, a.listenAddr)
-	snap := a.snapshotLocked()
-	a.mu.Unlock()
+	inst.cancelDial = nil
+	inst.chain = chain
+	inst.proxySrv = srv
+	inst.state = StateConnected
+	inst.hopCount = chain.HopCount()
+	inst.listenAddr = srv.Addr()
+	inst.listenPort = target.ListenPort
+	inst.protocol = string(target.Protocol)
+	inst.lastError = ""
+	inst.summary = fmt.Sprintf("代理运行中 · %d 跳隧道 · %s", inst.hopCount, inst.listenAddr)
+	snap := inst.snapshotLocked()
+	inst.mu.Unlock()
 
-	a.appendLog("success", fmt.Sprintf("本地代理已就绪: %s [%s]，共 %d 跳", a.listenAddr, cfg.Protocol, a.hopCount))
-	a.emitStatus()
+	a.appendTunnelLog(inst, "success", fmt.Sprintf("本地代理已就绪: %s [%s]，共 %d 跳", snap.ListenAddr, target.Protocol, snap.HopCount))
+	a.emitTunnelStatus(snap)
+	a.emitGlobalStatus()
 	return snap, nil
 }
 
-// Disconnect 主动断开或取消当前连接，逆序清理代理与 SSH 隧道。
-func (a *App) Disconnect() StatusSnapshot {
+// DisconnectTunnel 仅断开或取消指定 ID 的隧道实例，不影响其他隧道。
+func (a *App) DisconnectTunnel(tunnelID string) TunnelStatus {
 	a.mu.Lock()
-	a.sessionToken++
-	wasActive := a.state == StateConnected || a.state == StateConnecting
+	inst := a.instances[tunnelID]
 	a.mu.Unlock()
+	if inst == nil {
+		return TunnelStatus{ID: tunnelID, State: StateDisconnected, Summary: "已断开连接"}
+	}
 
-	a.teardownActive()
+	inst.mu.Lock()
+	inst.sessionToken++
+	wasActive := inst.state == StateConnected || inst.state == StateConnecting
+	inst.mu.Unlock()
 
-	a.mu.Lock()
-	a.state = StateDisconnected
-	a.hopCount = 0
-	a.lastError = ""
-	a.summary = "已断开连接"
-	snap := a.snapshotLocked()
-	a.mu.Unlock()
+	a.teardownInstance(inst)
+
+	inst.mu.Lock()
+	inst.state = StateDisconnected
+	inst.hopCount = 0
+	inst.lastError = ""
+	inst.summary = "已断开连接"
+	snap := inst.snapshotLocked()
+	inst.mu.Unlock()
 
 	if wasActive {
-		a.appendLog("info", "已安全断开本地代理与所有 SSH 跳板连接")
+		a.appendTunnelLog(inst, "info", "已安全断开本地代理与所有 SSH 跳板连接")
 	}
-	a.emitStatus()
+	a.emitTunnelStatus(snap)
+	a.emitGlobalStatus()
 	return snap
 }
 
-func (a *App) teardownActive() {
+// ConnectAll 保存配置后并发启动所有未处于运行/连接中的隧道。
+func (a *App) ConnectAll(cfg config.AppConfig) GlobalStatus {
+	cfg.Normalize()
+	if err := config.Save(cfg); err != nil {
+		a.appendGlobalLog("warn", "自动保存配置失败: "+err.Error())
+	}
+
 	a.mu.Lock()
-	cancel := a.cancelDial
-	srv := a.proxySrv
-	chain := a.chain
-	a.cancelDial = nil
-	a.proxySrv = nil
-	a.chain = nil
+	a.cfg = cfg
+	a.syncInstancesLocked(cfg)
 	a.mu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, t := range cfg.Tunnels {
+		inst := a.getOrCreateInstance(t)
+		inst.mu.Lock()
+		busy := inst.state == StateConnected || inst.state == StateConnecting
+		inst.mu.Unlock()
+		if busy {
+			continue
+		}
+
+		target := t
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = a.connectSingleTunnel(target)
+		}()
+	}
+	wg.Wait()
+	return a.GetAllStatus()
+}
+
+// DisconnectAll 并发断开所有正在运行或连接中的隧道实例。
+func (a *App) DisconnectAll() GlobalStatus {
+	a.mu.Lock()
+	ids := make([]string, 0, len(a.instances))
+	for id := range a.instances {
+		ids = append(ids, id)
+	}
+	a.mu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		tid := id
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a.DisconnectTunnel(tid)
+		}()
+	}
+	wg.Wait()
+	return a.GetAllStatus()
+}
+
+func (a *App) teardownInstance(inst *TunnelInstance) {
+	inst.mu.Lock()
+	cancel := inst.cancelDial
+	srv := inst.proxySrv
+	chain := inst.chain
+	inst.cancelDial = nil
+	inst.proxySrv = nil
+	inst.chain = nil
+	inst.mu.Unlock()
 
 	if cancel != nil {
 		cancel()
@@ -334,22 +613,23 @@ func (a *App) teardownActive() {
 	}
 }
 
-func (a *App) handleUnexpectedDisconnect(token uint64, hopIdx int, err error) {
-	a.mu.Lock()
-	if a.sessionToken != token || a.state == StateDisconnected {
-		a.mu.Unlock()
+func (a *App) handleUnexpectedDisconnect(inst *TunnelInstance, token uint64, hopIdx int, err error) {
+	inst.mu.Lock()
+	if inst.sessionToken != token || inst.state == StateDisconnected {
+		inst.mu.Unlock()
 		return
 	}
-	srv := a.proxySrv
-	chain := a.chain
-	a.proxySrv = nil
-	a.chain = nil
-	a.state = StateError
-	a.hopCount = 0
+	srv := inst.proxySrv
+	chain := inst.chain
+	inst.proxySrv = nil
+	inst.chain = nil
+	inst.state = StateError
+	inst.hopCount = 0
 	msg := fmt.Sprintf("第 #%d 跳异常断开: %v", hopIdx, err)
-	a.lastError = msg
-	a.summary = msg
-	a.mu.Unlock()
+	inst.lastError = msg
+	inst.summary = msg
+	snap := inst.snapshotLocked()
+	inst.mu.Unlock()
 
 	if srv != nil {
 		srv.Close()
@@ -358,11 +638,32 @@ func (a *App) handleUnexpectedDisconnect(token uint64, hopIdx int, err error) {
 		chain.Close()
 	}
 
-	a.appendLog("error", msg)
-	a.emitStatus()
+	a.appendTunnelLog(inst, "error", msg)
+	a.emitTunnelStatus(snap)
+	a.emitGlobalStatus()
 }
 
-func (a *App) appendLog(level, msg string) {
+func (a *App) appendTunnelLog(inst *TunnelInstance, level, msg string) {
+	entry := LogEntry{
+		Time:     time.Now().Format("15:04:05"),
+		Level:    level,
+		Message:  msg,
+		TunnelID: inst.id,
+	}
+
+	inst.mu.Lock()
+	inst.logs = append(inst.logs, entry)
+	if len(inst.logs) > 100 {
+		inst.logs = append([]LogEntry(nil), inst.logs[len(inst.logs)-100:]...)
+	}
+	inst.mu.Unlock()
+
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "tunnel:log", entry)
+	}
+}
+
+func (a *App) appendGlobalLog(level, msg string) {
 	entry := LogEntry{
 		Time:    time.Now().Format("15:04:05"),
 		Level:   level,
@@ -370,38 +671,23 @@ func (a *App) appendLog(level, msg string) {
 	}
 
 	a.mu.Lock()
-	a.logs = append(a.logs, entry)
-	if len(a.logs) > 100 {
-		a.logs = append([]LogEntry(nil), a.logs[len(a.logs)-100:]...)
+	a.globalLogs = append(a.globalLogs, entry)
+	if len(a.globalLogs) > 50 {
+		a.globalLogs = append([]LogEntry(nil), a.globalLogs[len(a.globalLogs)-50:]...)
 	}
 	a.mu.Unlock()
-
-	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "log:entry", entry)
-	}
 }
 
-func (a *App) emitStatus() {
+func (a *App) emitTunnelStatus(snap TunnelStatus) {
 	if a.ctx == nil {
 		return
 	}
-	a.mu.Lock()
-	snap := a.snapshotLocked()
-	a.mu.Unlock()
-	runtime.EventsEmit(a.ctx, "status:changed", snap)
+	runtime.EventsEmit(a.ctx, "tunnel:status", snap)
 }
 
-func (a *App) snapshotLocked() StatusSnapshot {
-	logsCopy := make([]LogEntry, len(a.logs))
-	copy(logsCopy, a.logs)
-	return StatusSnapshot{
-		State:      a.state,
-		HopCount:   a.hopCount,
-		ListenAddr: a.listenAddr,
-		Protocol:   a.protocol,
-		Summary:    a.summary,
-		LastError:  a.lastError,
-		ConfigPath: a.configPath,
-		Logs:       logsCopy,
+func (a *App) emitGlobalStatus() {
+	if a.ctx == nil {
+		return
 	}
+	runtime.EventsEmit(a.ctx, "global:status", a.GetAllStatus())
 }

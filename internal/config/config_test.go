@@ -1,57 +1,119 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestLoadFromFileCreatesDefaultWhenMissing(t *testing.T) {
+func TestLoadWithMigrationCreatesDefaultWhenMissing(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "hopsock.json")
+	targetPath := filepath.Join(dir, ".hopsock", "hopsock.json")
+	legacyPath := filepath.Join(dir, "legacy", "hopsock.json")
 
-	cfg, err := LoadFromFile(path)
+	cfg, meta, err := LoadWithMigration(targetPath, legacyPath)
 	if err != nil {
-		t.Fatalf("LoadFromFile failed: %v", err)
+		t.Fatalf("LoadWithMigration failed: %v", err)
 	}
-	if cfg.ListenAddr != "127.0.0.1" || cfg.ListenPort != 10808 || cfg.Protocol != ProtoMixed {
+	if meta.MigratedLegacy {
+		t.Fatalf("expected MigratedLegacy=false on fresh init")
+	}
+	if len(cfg.Tunnels) != 1 || cfg.ActiveID != cfg.Tunnels[0].ID {
 		t.Fatalf("unexpected default config: %+v", cfg)
 	}
-	if len(cfg.Hops) != 1 || cfg.Hops[0].Port != 22 || cfg.Hops[0].Username != "root" {
-		t.Fatalf("unexpected default hops: %+v", cfg.Hops)
+	if cfg.Tunnels[0].ListenAddr != "127.0.0.1" || cfg.Tunnels[0].ListenPort != 10808 || cfg.Tunnels[0].Protocol != ProtoMixed {
+		t.Fatalf("unexpected default tunnel: %+v", cfg.Tunnels[0])
 	}
-
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("expected hopsock.json to be created automatically: %v", err)
+	if _, err := os.Stat(targetPath); err != nil {
+		t.Fatalf("expected hopsock.json created at %s: %v", targetPath, err)
 	}
 }
 
-func TestSaveAndLoadRoundTrip(t *testing.T) {
+func TestLoadWithMigrationMigratesLegacyConfigAndEncrypts(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "hopsock.json")
+	targetPath := filepath.Join(dir, "home", ".hopsock", "hopsock.json")
+	legacyPath := filepath.Join(dir, "bin", "hopsock.json")
+
+	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+		t.Fatalf("mkdir legacy: %v", err)
+	}
+	legacyJSON := `{
+  "listenAddr": "0.0.0.0",
+  "listenPort": 10888,
+  "protocol": "socks5",
+  "hops": [
+    {
+      "id": "hop-1",
+      "host": "192.168.10.10",
+      "port": 2222,
+      "username": "deploy",
+      "authType": "key",
+      "password": "legacy-password",
+      "keyPath": "~/.ssh/id_ed25519",
+      "passphrase": "secret"
+    }
+  ]
+}`
+	if err := os.WriteFile(legacyPath, []byte(legacyJSON), 0o600); err != nil {
+		t.Fatalf("write legacy file: %v", err)
+	}
+
+	cfg, meta, err := LoadWithMigration(targetPath, legacyPath)
+	if err != nil {
+		t.Fatalf("LoadWithMigration failed: %v", err)
+	}
+	if !meta.MigratedLegacy || !meta.EncryptedUpgraded {
+		t.Fatalf("expected MigratedLegacy=true & EncryptedUpgraded=true, got %+v", meta)
+	}
+	tun := cfg.Tunnels[0]
+	if tun.Hops[0].Password != "legacy-password" || tun.Hops[0].Passphrase != "secret" {
+		t.Fatalf("expected decrypted plaintext in memory, got %+v", tun.Hops[0])
+	}
+
+	// 验证磁盘文件已加密为 enc:v1:
+	rawBytes, err := os.ReadFile(targetPath)
+	if err != nil {
+		t.Fatalf("read migrated file: %v", err)
+	}
+	var diskCfg AppConfig
+	if err := json.Unmarshal(rawBytes, &diskCfg); err != nil {
+		t.Fatalf("unmarshal disk file: %v", err)
+	}
+	if !strings.HasPrefix(diskCfg.Tunnels[0].Hops[0].Password, encPrefix) ||
+		!strings.HasPrefix(diskCfg.Tunnels[0].Hops[0].Passphrase, encPrefix) {
+		t.Fatalf("expected enc:v1: on disk, got pw=%q pp=%q",
+			diskCfg.Tunnels[0].Hops[0].Password, diskCfg.Tunnels[0].Hops[0].Passphrase)
+	}
+
+	// 再次加载应直接读取密文并解密，不再重复触发升级
+	cfg2, meta2, err := LoadWithMigration(targetPath, legacyPath)
+	if err != nil {
+		t.Fatalf("reload failed: %v", err)
+	}
+	if meta2.MigratedLegacy || meta2.EncryptedUpgraded || cfg2.Tunnels[0].Hops[0].Passphrase != "secret" {
+		t.Fatalf("unexpected reload result: meta=%+v hop=%+v", meta2, cfg2.Tunnels[0].Hops[0])
+	}
+}
+
+func TestSaveToFileDoesNotMutateInMemoryPlaintextAndAutoUpgradesPlaintextFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".hopsock", "hopsock.json")
 
 	in := AppConfig{
-		ListenAddr: "0.0.0.0",
-		ListenPort: 10809,
-		Protocol:   ProtoSOCKS5,
-		Hops: []HopConfig{
+		ActiveID: "t1",
+		Tunnels: []TunnelConfig{
 			{
-				ID:       "hop-a",
-				Host:     "10.0.0.1",
-				Port:     2222,
-				Username: "ops",
-				AuthType: AuthPassword,
-				Password: "secret",
-			},
-			{
-				ID:         "hop-b",
-				Host:       "10.0.0.2",
-				Port:       22,
-				Username:   "admin",
-				AuthType:   AuthKey,
-				KeyPath:    "~/.ssh/id_ed25519",
-				Passphrase: "pass",
+				ID:         "t1",
+				Name:       "生产",
+				ListenAddr: "127.0.0.1",
+				ListenPort: 10808,
+				Protocol:   ProtoMixed,
+				Hops: []HopConfig{
+					{ID: "h1", Host: "10.0.0.1", Port: 22, Username: "root", AuthType: AuthPassword, Password: "plain-password", Passphrase: "plain-passphrase"},
+				},
 			},
 		},
 	}
@@ -60,42 +122,109 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 		t.Fatalf("SaveToFile failed: %v", err)
 	}
 
-	out, err := LoadFromFile(path)
+	// 确保内存中传入的配置对象未被加密污染
+	if in.Tunnels[0].Hops[0].Password != "plain-password" || in.Tunnels[0].Hops[0].Passphrase != "plain-passphrase" {
+		t.Fatalf("SaveToFile mutated in-memory plaintext: %+v", in.Tunnels[0].Hops[0])
+	}
+
+	// 模拟老版明文多隧道 JSON 文件原地升级
+	plainJSON := `{
+  "active_id": "t1",
+  "tunnels": [
+    {
+      "id": "t1",
+      "name": "老明文",
+      "listenAddr": "127.0.0.1",
+      "listenPort": 10808,
+      "protocol": "mixed",
+      "hops": [
+        {
+          "id": "h1",
+          "host": "10.0.0.1",
+          "port": 22,
+          "username": "root",
+          "authType": "password",
+          "password": "old-plain-password",
+          "keyPath": "",
+          "passphrase": "old-plain-passphrase"
+        }
+      ]
+    }
+  ]
+}`
+	if err := os.WriteFile(path, []byte(plainJSON), 0o600); err != nil {
+		t.Fatalf("write plain json: %v", err)
+	}
+
+	loaded, meta, err := LoadWithMigration(path, "")
 	if err != nil {
-		t.Fatalf("LoadFromFile failed: %v", err)
+		t.Fatalf("LoadWithMigration failed: %v", err)
 	}
-	if out.ListenAddr != in.ListenAddr || out.ListenPort != in.ListenPort || out.Protocol != in.Protocol {
-		t.Fatalf("mismatch config: got %+v, want %+v", out, in)
+	if !meta.EncryptedUpgraded {
+		t.Fatalf("expected EncryptedUpgraded=true for plaintext file")
 	}
-	if len(out.Hops) != 2 || out.Hops[1].KeyPath != in.Hops[1].KeyPath || out.Hops[1].Passphrase != in.Hops[1].Passphrase {
-		t.Fatalf("mismatch hops: got %+v, want %+v", out.Hops, in.Hops)
+	if loaded.Tunnels[0].Hops[0].Password != "old-plain-password" || loaded.Tunnels[0].Hops[0].Passphrase != "old-plain-passphrase" {
+		t.Fatalf("loaded plaintext mismatch: %+v", loaded.Tunnels[0].Hops[0])
+	}
+
+	rawAfter, _ := os.ReadFile(path)
+	if strings.Contains(string(rawAfter), "old-plain-password") || !strings.Contains(string(rawAfter), encPrefix) {
+		t.Fatalf("expected plaintext upgraded to enc:v1: on disk")
 	}
 }
 
-func TestNormalizeAndValidate(t *testing.T) {
-	cfg := AppConfig{
-		ListenAddr: "8.8.8.8",
-		ListenPort: 99999,
-		Protocol:   "unknown",
-		Hops:       nil,
-	}
-	cfg.Normalize()
+func TestLoadHandlesWrongMachineKeyGracefully(t *testing.T) {
+	origProvider := keyProvider
+	defer func() { keyProvider = origProvider }()
 
-	if cfg.ListenAddr != "127.0.0.1" || cfg.ListenPort != 10808 || cfg.Protocol != ProtoMixed {
-		t.Fatalf("Normalize failed: %+v", cfg)
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".hopsock", "hopsock.json")
+
+	keyA := sha256.Sum256([]byte("device-1"))
+	keyB := sha256.Sum256([]byte("device-2"))
+
+	keyProvider = func() ([]byte, error) { return keyA[:], nil }
+	in := AppConfig{
+		ActiveID: "t1",
+		Tunnels: []TunnelConfig{
+			{
+				ID:         "t1",
+				Name:       "跨机测试",
+				ListenAddr: "127.0.0.1",
+				ListenPort: 10808,
+				Protocol:   ProtoMixed,
+				Hops: []HopConfig{
+					{ID: "h1", Host: "10.0.0.1", Port: 22, Username: "root", AuthType: AuthPassword, Password: "secret"},
+				},
+			},
+		},
 	}
-	if len(cfg.Hops) != 1 {
-		t.Fatalf("expected 1 default hop after Normalize, got %d", len(cfg.Hops))
+	if err := SaveToFile(path, in); err != nil {
+		t.Fatalf("SaveToFile failed: %v", err)
 	}
 
-	if err := cfg.ValidateForConnect(); err == nil || !strings.Contains(err.Error(), "#1") {
+	keyProvider = func() ([]byte, error) { return keyB[:], nil }
+	loaded, meta, err := LoadWithMigration(path, "")
+	if err != nil {
+		t.Fatalf("expected no fatal error on decrypt failure, got: %v", err)
+	}
+	if loaded.Tunnels[0].Hops[0].Password != "" {
+		t.Fatalf("expected failed password cleared to empty, got %q", loaded.Tunnels[0].Hops[0].Password)
+	}
+	if len(meta.Warnings) != 1 || meta.Warnings[0].TunnelID != "t1" {
+		t.Fatalf("expected 1 warning for tunnel t1, got %+v", meta.Warnings)
+	}
+}
+
+func TestTunnelValidateForConnect(t *testing.T) {
+	tun := DefaultTunnel(1, 10808)
+	if err := tun.ValidateForConnect(); err == nil || !strings.Contains(err.Error(), "#1") {
 		t.Fatalf("expected #1 host validation error, got: %v", err)
 	}
-
-	cfg.Hops[0].Host = "example.com"
-	cfg.Hops[0].AuthType = AuthKey
-	cfg.Hops[0].KeyPath = ""
-	if err := cfg.ValidateForConnect(); err == nil || !strings.Contains(err.Error(), "私钥") {
+	tun.Hops[0].Host = "example.com"
+	tun.Hops[0].AuthType = AuthKey
+	tun.Hops[0].KeyPath = ""
+	if err := tun.ValidateForConnect(); err == nil || !strings.Contains(err.Error(), "私钥") {
 		t.Fatalf("expected key path validation error, got: %v", err)
 	}
 }
