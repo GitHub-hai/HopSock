@@ -144,7 +144,7 @@ func (a *App) startup(ctx context.Context) {
 		if meta.MigratedLegacy {
 			a.appendGlobalLog("success", "已自动将旧版配置迁移至: "+meta.Path)
 		} else {
-			a.appendGlobalLog("info", "已加载配置文件: "+meta.Path)
+			a.appendGlobalLog("info", fmt.Sprintf("HopSock %s 已启动，加载配置: %s", Version, meta.Path))
 		}
 		if meta.EncryptedUpgraded {
 			a.appendGlobalLog("success", "已自动将配置中的敏感凭据升级为加密存储 (enc:v1)")
@@ -213,6 +213,11 @@ func (a *App) getOrCreateInstance(t config.TunnelConfig) *TunnelInstance {
 		a.instances[t.ID] = inst
 	}
 	return inst
+}
+
+// GetVersion 返回构建注入的版本号。
+func (a *App) GetVersion() string {
+	return Version
 }
 
 // GetConfig 返回当前持久化的多隧道配置。

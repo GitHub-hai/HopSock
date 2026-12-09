@@ -10,6 +10,9 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
+// Version 通过编译期 -ldflags "-X main.Version=..." 注入。
+var Version = "dev"
+
 //go:embed all:frontend/dist
 var assets embed.FS
 
