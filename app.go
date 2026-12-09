@@ -220,6 +220,11 @@ func (a *App) GetVersion() string {
 	return Version
 }
 
+// GetRepoURL 返回项目 GitHub 仓库地址。
+func (a *App) GetRepoURL() string {
+	return RepoURL
+}
+
 // GetConfig 返回当前持久化的多隧道配置。
 func (a *App) GetConfig() config.AppConfig {
 	a.mu.Lock()

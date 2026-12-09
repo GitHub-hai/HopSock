@@ -27,6 +27,8 @@ document.addEventListener("alpine:init", () => {
     tunnelStatuses: {},
     runningCount: 0,
     configPath: "",
+    version: "dev",
+    repoURL: "https://github.com/GitHub-hai/HopSock",
     globalLogs: [],
     logsExpanded: false,
     tunnelMenuOpen: false,
@@ -73,10 +75,18 @@ document.addEventListener("alpine:init", () => {
         return;
       }
       try {
-        const [cfg, gs] = await Promise.all([
+        const [cfg, gs, ver, repo] = await Promise.all([
           window.go.main.App.GetConfig(),
           window.go.main.App.GetAllStatus(),
+          window.go.main.App.GetVersion ? window.go.main.App.GetVersion() : Promise.resolve("dev"),
+          window.go.main.App.GetRepoURL ? window.go.main.App.GetRepoURL() : Promise.resolve("https://github.com/GitHub-hai/HopSock"),
         ]);
+        if (ver) {
+          this.version = ver;
+        }
+        if (repo) {
+          this.repoURL = repo;
+        }
         if (cfg) {
           this.suppressAutoSave = true;
           this.config = this.normalizeClientConfig(cfg);
@@ -631,6 +641,13 @@ document.addEventListener("alpine:init", () => {
       const box = this.$refs.logBox;
       if (box) {
         box.scrollTop = box.scrollHeight;
+      }
+    },
+
+    openRepo() {
+      const target = this.repoURL || "https://github.com/GitHub-hai/HopSock";
+      if (window.runtime && window.runtime.BrowserOpenURL) {
+        window.runtime.BrowserOpenURL(target);
       }
     },
 

@@ -10,8 +10,11 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
-// Version 通过编译期 -ldflags "-X main.Version=..." 注入。
-var Version = "dev"
+// Version 与 RepoURL 通过编译期 -ldflags "-X main.Version=... -X main.RepoURL=..." 注入。
+var (
+	Version = "dev"
+	RepoURL = "https://github.com/GitHub-hai/HopSock"
+)
 
 //go:embed all:frontend/dist
 var assets embed.FS

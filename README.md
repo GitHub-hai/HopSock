@@ -30,3 +30,7 @@ wails build -clean -ldflags "-s -w -X main.Version=dev"
 ## 自动发版
 
 推送 `v*` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）将触发 [GitHub Actions](.github/workflows/release.yml)，自动构建并发布 Windows、macOS (Universal) 与 Linux 三端产物。
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
