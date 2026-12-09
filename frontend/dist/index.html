@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HopSock</title>
+  <link rel="stylesheet" href="assets/app.css" />
+  <script src="assets/vendor/tailwind-browser.js"></script>
+  <script defer src="assets/app.js"></script>
+  <script defer src="assets/vendor/alpine.min.js"></script>
+</head>
+<body class="bg-[#090d16] text-slate-100 antialiased">
+  <div
+    x-data="hopSockApp"
+    x-cloak
+    class="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090d16]"
+  >
+    <!-- 顶部状态氛围微光 -->
+    <div
+      class="pointer-events-none absolute -top-24 left-1/2 h-52 w-80 -translate-x-1/2 rounded-full blur-3xl transition-colors duration-500"
+      :class="{
+        'bg-emerald-500/20': isConnected,
+        'bg-amber-500/18': isConnecting,
+        'bg-rose-500/18': isError,
+        'bg-indigo-500/18': !isConnected && !isConnecting && !isError
+      }"
+    ></div>
+
+    <!-- 融合标题栏 -->
+    <header class="drag-region relative z-10 flex h-11 shrink-0 items-center justify-between border-b border-white/[0.06] bg-slate-950/60 px-3.5 backdrop-blur-md">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500/30 to-emerald-500/25 ring-1 ring-white/15">
+          <svg class="h-4 w-4 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="5" cy="18" r="2.5"></circle>
+            <circle cx="12" cy="12" r="2.5"></circle>
+            <circle cx="19" cy="6" r="2.5"></circle>
+            <path d="M6.8 16.2l3.4-2.4"></path>
+            <path d="M13.8 10.2l3.4-2.4"></path>
+          </svg>
+        </div>
+        <div class="min-w-0 leading-tight">
+          <div class="flex items-center gap-1.5">
+            <span class="text-sm font-semibold tracking-tight text-white">HopSock</span>
+            <span class="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-slate-400">SSH 多跳代理</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="no-drag flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          @click="minimiseWindow"
+          title="最小化"
+          aria-label="最小化窗口"
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+        >
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M5 12h14"></path>
+          </svg>
+        </button>
+        <button
+          type="button"
+          @click="quitWindow"
+          title="关闭"
+          aria-label="关闭应用"
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+        >
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 顶部控制区：代理暴露设置 + 超大主控按钮 -->
+    <section class="relative z-10 shrink-0 space-y-2.5 px-3.5 pt-3 pb-2.5">
+      <div class="glass-card rounded-xl p-2.5 space-y-2">
+        <!-- 监听地址开关 + 监听端口 -->
+        <div class="flex items-center gap-2">
+          <div class="flex flex-1 min-w-0 items-center justify-between rounded-lg bg-[#090d16]/75 px-2.5 py-1.5 border border-white/[0.06]">
+            <div class="min-w-0">
+              <div class="text-[10px] font-medium uppercase tracking-wider text-slate-400">监听地址</div>
+              <div class="font-mono-code text-xs font-medium text-slate-100 truncate" x-text="config.listenAddr"></div>
+            </div>
+            <button
+              type="button"
+              @click="toggleListenAddr"
+              :disabled="isLocked"
+              :title="isLanExposed ? '当前对局域网开放 (0.0.0.0)，点击切回仅本机' : '当前仅本机访问 (127.0.0.1)，点击开放局域网'"
+              class="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
+              :class="isLanExposed ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35' : 'bg-slate-800/90 text-slate-300 ring-1 ring-white/10 hover:bg-slate-700/80'"
+            >
+              <span class="h-1.5 w-1.5 rounded-full" :class="isLanExposed ? 'bg-emerald-400' : 'bg-slate-400'"></span>
+              <span x-text="isLanExposed ? '0.0.0.0' : '仅本机'"></span>
+            </button>
+          </div>
+
+          <div class="w-24 shrink-0">
+            <label class="block text-[10px] font-medium uppercase tracking-wider text-slate-400 mb-0.5 pl-0.5">端口</label>
+            <input
+              type="number"
+              min="1"
+              max="65535"
+              x-model.number="config.listenPort"
+              @input="scheduleSave"
+              :disabled="isLocked"
+              placeholder="10808"
+              class="hop-input font-mono-code w-full rounded-lg px-2.5 py-1.5 text-xs font-medium text-center"
+            />
+          </div>
+        </div>
+
+        <!-- 协议类型选择 -->
+        <div class="flex items-center gap-2">
+          <label class="shrink-0 text-[11px] font-medium text-slate-400 pl-0.5">代理协议</label>
+          <div class="relative flex-1">
+            <select
+              x-model="config.protocol"
+              @change="scheduleSave"
+              :disabled="isLocked"
+              class="hop-input w-full cursor-pointer appearance-none rounded-lg px-2.5 py-1.5 pr-7 text-xs font-medium text-slate-100 disabled:cursor-not-allowed"
+            >
+              <option value="mixed" class="bg-slate-900">Mixed (HTTP+SOCKS5混合)</option>
+              <option value="socks5" class="bg-slate-900">SOCKS5</option>
+              <option value="http" class="bg-slate-900">HTTP</option>
+              <option value="socks4" class="bg-slate-900">SOCKS4</option>
+            </select>
+            <svg class="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 9l6 6 6-6"></path>
+            </svg>
+          </div>
+
+          <!-- 已连接时的端点快速复制标签 -->
+          <button
+            x-show="isConnected && status.listenAddr"
+            type="button"
+            @click="copyEndpoint"
+            title="点击复制代理地址"
+            class="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-1.5 text-[11px] font-medium text-emerald-300 ring-1 ring-emerald-500/30 transition-colors hover:bg-emerald-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+          >
+            <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+              <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path>
+            </svg>
+            <span x-text="copiedTip ? '已复制' : '复制'"></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 超大主控按钮 -->
+      <button
+        type="button"
+        @click="toggleTunnel"
+        class="group relative flex min-h-[50px] w-full cursor-pointer items-center justify-center gap-2.5 overflow-hidden rounded-xl px-4 py-3 text-[15px] font-bold tracking-wide text-white transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[#090d16]"
+        :class="{
+          'bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-500 shadow-[0_0_24px_-4px_rgba(16,185,129,0.55)] hover:brightness-110 focus-visible:ring-emerald-400': isConnected,
+          'bg-gradient-to-r from-amber-600/90 to-orange-500/90 shadow-[0_0_20px_-4px_rgba(245,158,11,0.45)] hover:brightness-110 focus-visible:ring-amber-400': isConnecting,
+          'bg-gradient-to-r from-indigo-600 via-indigo-500 to-blue-600 shadow-[0_0_24px_-4px_rgba(99,102,241,0.5)] hover:brightness-110 focus-visible:ring-indigo-400': !isConnected && !isConnecting
+        }"
+      >
+        <!-- 状态图标 -->
+        <template x-if="isConnecting">
+          <svg class="h-5 w-5 animate-spin text-white" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
+            <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path>
+          </svg>
+        </template>
+        <template x-if="isConnected">
+          <span class="emerald-pulse h-2.5 w-2.5 rounded-full bg-emerald-200"></span>
+        </template>
+        <template x-if="!isConnected && !isConnecting">
+          <svg class="h-5 w-5 transition-transform duration-200 group-hover:scale-110" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2v10"></path>
+            <path d="M18.36 6.64a9 9 0 11-12.73 0"></path>
+          </svg>
+        </template>
+
+        <span x-text="isConnecting ? '正在连接... 点击取消' : (isConnected ? '断开连接' : '启动代理隧道')"></span>
+
+        <!-- 已连接跳数徽章 -->
+        <span
+          x-show="isConnected"
+          class="ml-0.5 rounded-full bg-black/25 px-2 py-0.5 text-[11px] font-semibold text-emerald-50 ring-1 ring-white/25"
+          x-text="`${status.hopCount} 跳运行中`"
+        ></span>
+      </button>
+    </section>
+
+    <!-- 中部核心区：可滚动的多级 SSH 跳板列表 -->
+    <main class="relative z-10 flex flex-1 min-h-0 flex-col px-3.5">
+      <!-- 链路流向摘要 -->
+      <div class="mb-2 flex items-center justify-between px-0.5 text-[11px] text-slate-400">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="font-medium text-slate-300 shrink-0">SSH 跳板链</span>
+          <span class="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono-code text-[10px] text-indigo-300" x-text="`${config.hops.length} 级`"></span>
+        </div>
+        <span class="truncate text-[10px] text-slate-500" x-text="isLocked ? '隧道运行中，配置已锁定' : '变更自动保存'"></span>
+      </div>
+
+      <div x-ref="hopList" class="custom-scroll flex-1 min-h-0 space-y-2.5 overflow-y-auto pr-1 pb-3">
+        <template x-for="(hop, idx) in config.hops" :key="hop.id">
+          <div class="glass-card rounded-xl p-2.5 space-y-2">
+            <!-- 节点卡片头部：序号 + 预览 + 上移/下移/删除 -->
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span
+                  class="flex h-5 shrink-0 items-center justify-center rounded-md px-1.5 font-mono-code text-[11px] font-semibold"
+                  :class="isConnected ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/35' : 'bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/35'"
+                  x-text="`#${idx + 1}`"
+                ></span>
+                <span class="font-mono-code truncate text-[11px] text-slate-400" x-text="hop.host ? `${hop.username || 'root'}@${hop.host}:${hop.port || 22}` : '未填写主机地址'"></span>
+              </div>
+
+              <div class="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  @click="moveHop(idx, -1)"
+                  :disabled="isLocked || idx === 0"
+                  title="上移"
+                  aria-label="上移此跳板"
+                  class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 15l-6-6-6 6"></path>
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  @click="moveHop(idx, 1)"
+                  :disabled="isLocked || idx === config.hops.length - 1"
+                  title="下移"
+                  aria-label="下移此跳板"
+                  class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M6 9l6 6 6-6"></path>
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  @click="removeHop(idx)"
+                  :disabled="isLocked || config.hops.length <= 1"
+                  title="删除"
+                  aria-label="删除此跳板"
+                  class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 6h18"></path>
+                    <path d="M8 6V4h8v2"></path>
+                    <path d="M19 6l-1 14H6L5 6"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- 主机 + 端口 -->
+            <div class="grid grid-cols-12 gap-2">
+              <div class="col-span-8">
+                <input
+                  type="text"
+                  x-model="hop.host"
+                  @input="scheduleSave"
+                  :disabled="isLocked"
+                  placeholder="主机 IP / 域名"
+                  class="hop-input font-mono-code w-full rounded-lg px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div class="col-span-4">
+                <input
+                  type="number"
+                  min="1"
+                  max="65535"
+                  x-model.number="hop.port"
+                  @input="scheduleSave"
+                  :disabled="isLocked"
+                  placeholder="22"
+                  class="hop-input font-mono-code w-full rounded-lg px-2 py-1.5 text-xs text-center"
+                />
+              </div>
+            </div>
+
+            <!-- 用户名 + 认证方式切换 -->
+            <div class="grid grid-cols-12 gap-2 items-center">
+              <div class="col-span-6">
+                <input
+                  type="text"
+                  x-model="hop.username"
+                  @input="scheduleSave"
+                  :disabled="isLocked"
+                  placeholder="用户名 (root)"
+                  class="hop-input font-mono-code w-full rounded-lg px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div class="col-span-6 flex rounded-lg bg-[#090d16]/85 p-0.5 border border-white/[0.06]">
+                <button
+                  type="button"
+                  @click="setAuthType(hop, 'password')"
+                  :disabled="isLocked"
+                  class="flex-1 cursor-pointer rounded-md py-1 text-[11px] font-medium transition-all disabled:cursor-not-allowed"
+                  :class="hop.authType === 'password' ? 'bg-indigo-500/25 text-indigo-200 ring-1 ring-indigo-400/40' : 'text-slate-400 hover:text-slate-200'"
+                >密码</button>
+                <button
+                  type="button"
+                  @click="setAuthType(hop, 'key')"
+                  :disabled="isLocked"
+                  class="flex-1 cursor-pointer rounded-md py-1 text-[11px] font-medium transition-all disabled:cursor-not-allowed"
+                  :class="hop.authType === 'key' ? 'bg-indigo-500/25 text-indigo-200 ring-1 ring-indigo-400/40' : 'text-slate-400 hover:text-slate-200'"
+                >私钥</button>
+              </div>
+            </div>
+
+            <!-- 密码认证输入 -->
+            <div x-show="hop.authType === 'password'" class="relative">
+              <input
+                :type="isSecretVisible(hop.id + '-pw') ? 'text' : 'password'"
+                x-model="hop.password"
+                @input="scheduleSave"
+                :disabled="isLocked"
+                placeholder="SSH 登录密码"
+                class="hop-input font-mono-code w-full rounded-lg px-2.5 py-1.5 pr-8 text-xs"
+              />
+              <button
+                type="button"
+                @click="toggleSecret(hop.id + '-pw')"
+                title="显示/隐藏密码"
+                aria-label="显示或隐藏密码"
+                class="absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer rounded p-1 text-slate-400 transition-colors hover:text-slate-200"
+              >
+                <svg x-show="!isSecretVisible(hop.id + '-pw')" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+                <svg x-show="isSecretVisible(hop.id + '-pw')" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"></path>
+                  <line x1="1" y1="1" x2="23" y2="23"></line>
+                </svg>
+              </button>
+            </div>
+
+            <!-- 私钥认证输入 -->
+            <div x-show="hop.authType === 'key'" class="space-y-1.5">
+              <div class="flex gap-1.5">
+                <input
+                  type="text"
+                  x-model="hop.keyPath"
+                  @input="scheduleSave"
+                  :disabled="isLocked"
+                  placeholder="私钥文件路径 (如 ~/.ssh/id_ed25519)"
+                  class="hop-input font-mono-code min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  @click="browseKeyFile(hop)"
+                  :disabled="isLocked"
+                  class="shrink-0 cursor-pointer rounded-lg bg-slate-800/90 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 ring-1 ring-white/10 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >选择文件</button>
+              </div>
+              <div class="relative">
+                <input
+                  :type="isSecretVisible(hop.id + '-pp') ? 'text' : 'password'"
+                  x-model="hop.passphrase"
+                  @input="scheduleSave"
+                  :disabled="isLocked"
+                  placeholder="私钥 Passphrase（无密码保护可留空）"
+                  class="hop-input font-mono-code w-full rounded-lg px-2.5 py-1.5 pr-8 text-xs"
+                />
+                <button
+                  type="button"
+                  @click="toggleSecret(hop.id + '-pp')"
+                  title="显示/隐藏 Passphrase"
+                  aria-label="显示或隐藏 Passphrase"
+                  class="absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer rounded p-1 text-slate-400 transition-colors hover:text-slate-200"
+                >
+                  <svg x-show="!isSecretVisible(hop.id + '-pp')" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                  <svg x-show="isSecretVisible(hop.id + '-pp')" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"></path>
+                    <line x1="1" y1="1" x2="23" y2="23"></line>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- 列表末尾常驻：+ 添加 SSH 跳板 -->
+        <button
+          type="button"
+          @click="addHop"
+          :disabled="isLocked"
+          class="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-700/80 bg-slate-900/35 py-2.5 text-xs font-medium text-slate-300 transition-all hover:border-indigo-400/50 hover:bg-indigo-500/10 hover:text-indigo-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:opacity-45"
+        >
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14"></path>
+          </svg>
+          <span>添加 SSH 跳板</span>
+        </button>
+      </div>
+    </main>
+
+    <!-- 底部可折叠实时状态与日志栏 -->
+    <footer class="relative z-20 shrink-0 border-t border-white/[0.08] bg-slate-950/90 backdrop-blur-xl">
+      <!-- 折叠抽屉日志面板 -->
+      <div
+        x-show="logsExpanded"
+        x-transition:enter="transition ease-out duration-150"
+        x-transition:enter-start="opacity-0 translate-y-2"
+        x-transition:enter-end="opacity-100 translate-y-0"
+        x-transition:leave="transition ease-in duration-100"
+        x-transition:leave-start="opacity-100 translate-y-0"
+        x-transition:leave-end="opacity-0 translate-y-2"
+        class="border-b border-white/[0.08] bg-[#070a12]"
+      >
+        <div class="flex items-center justify-between border-b border-white/[0.06] px-3 py-1.5 text-[11px]">
+          <span class="font-medium text-slate-300">连接与运行日志</span>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              @click="clearLogs"
+              class="cursor-pointer rounded px-1.5 py-0.5 text-[10px] text-slate-400 transition-colors hover:bg-white/10 hover:text-slate-200"
+            >清空</button>
+          </div>
+        </div>
+        <div x-ref="logBox" class="custom-scroll h-36 overflow-y-auto px-3 py-2 font-mono-code text-[11px] leading-relaxed space-y-1">
+          <template x-if="!status.logs || status.logs.length === 0">
+            <div class="text-slate-500">暂无日志记录</div>
+          </template>
+          <template x-for="(item, i) in status.logs" :key="i">
+            <div class="flex items-start gap-1.5 break-all">
+              <span class="shrink-0 text-slate-500" x-text="item.time"></span>
+              <span
+                :class="{
+                  'text-emerald-400': item.level === 'success',
+                  'text-rose-400': item.level === 'error',
+                  'text-amber-300': item.level === 'warn',
+                  'text-slate-300': item.level === 'info' || !item.level
+                }"
+                x-text="item.message"
+              ></span>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- 单行状态栏触发条 -->
+      <button
+        type="button"
+        @click="toggleLogs"
+        class="flex h-9 w-full cursor-pointer items-center justify-between gap-2 px-3.5 text-left transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400"
+      >
+        <div class="flex min-w-0 items-center gap-2">
+          <span
+            class="h-2 w-2 shrink-0 rounded-full"
+            :class="{
+              'bg-emerald-400 emerald-pulse': isConnected,
+              'bg-amber-400 amber-pulse': isConnecting,
+              'bg-rose-400': isError,
+              'bg-slate-500': !isConnected && !isConnecting && !isError
+            }"
+          ></span>
+          <span
+            class="truncate text-[11px]"
+            :class="isError ? 'text-rose-300 font-medium' : 'text-slate-300'"
+            x-text="statusBarText"
+          ></span>
+        </div>
+
+        <div class="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
+          <span class="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono-code" x-text="(status.logs || []).length"></span>
+          <svg
+            class="h-3.5 w-3.5 transition-transform duration-150"
+            :class="logsExpanded ? 'rotate-180' : ''"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M18 15l-6-6-6 6"></path>
+          </svg>
+        </div>
+      </button>
+    </footer>
+  </div>
+</body>
+</html>

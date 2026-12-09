@@ -1,0 +1,51 @@
+package main
+
+import (
+	"embed"
+
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
+)
+
+//go:embed all:frontend/dist
+var assets embed.FS
+
+func main() {
+	app := NewApp()
+
+	err := wails.Run(&options.App{
+		Title:            "HopSock",
+		Width:            380,
+		Height:           650,
+		MinWidth:         360,
+		MinHeight:        580,
+		Frameless:        true,
+		BackgroundColour: &options.RGBA{R: 9, G: 13, B: 22, A: 255},
+		AssetServer: &assetserver.Options{
+			Assets: assets,
+		},
+		OnStartup:  app.startup,
+		OnShutdown: app.shutdown,
+		Bind: []interface{}{
+			app,
+		},
+		Windows: &windows.Options{
+			Theme: windows.Dark,
+			CustomTheme: &windows.ThemeSettings{
+				DarkModeTitleBar:  windows.RGB(9, 13, 22),
+				DarkModeTitleText: windows.RGB(248, 250, 252),
+				DarkModeBorder:    windows.RGB(30, 41, 59),
+			},
+		},
+		Mac: &mac.Options{
+			TitleBar:   mac.TitleBarHiddenInset(),
+			Appearance: mac.NSAppearanceNameDarkAqua,
+		},
+	})
+	if err != nil {
+		println("HopSock 启动失败:", err.Error())
+	}
+}

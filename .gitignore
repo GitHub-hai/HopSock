@@ -1,0 +1,17 @@
+# Build outputs
+build/bin/
+*.exe
+*.test
+*.out
+*.log
+
+# Runtime configuration (contains sensitive credentials)
+hopsock.json
+hopsock.json.tmp
+
+# Auto-generated Wails frontend bindings
+frontend/wailsjs/
+
+# OS files
+.DS_Store
+Thumbs.db
