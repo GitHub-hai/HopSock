@@ -240,3 +240,56 @@ func TestTrayIconEmbeddedAndLifecycleSafety(t *testing.T) {
 		t.Fatalf("expected all tunnels disconnected after QuitApp, got RunningCount=%d", gs.RunningCount)
 	}
 }
+
+func TestPingTunnelAndLatencyReset(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	h1, p1 := startAppTestSSH(t, "u1", "pw1")
+	lp1 := reserveFreePort(t)
+
+	app := NewApp()
+	t.Cleanup(func() {
+		app.DisconnectAll()
+	})
+
+	cfg := config.AppConfig{
+		ActiveID: "t1",
+		Tunnels: []config.TunnelConfig{
+			{
+				ID:         "t1",
+				Name:       "延迟测试",
+				ListenAddr: "127.0.0.1",
+				ListenPort: lp1,
+				Protocol:   config.ProtoMixed,
+				Hops: []config.HopConfig{
+					{ID: "h1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+				},
+			},
+		},
+	}
+
+	st, err := app.ConnectTunnel("t1", cfg)
+	if err != nil || st.State != StateConnected {
+		t.Fatalf("ConnectTunnel failed: state=%s err=%v", st.State, err)
+	}
+
+	rtt, err := app.PingTunnel("t1")
+	if err != nil || rtt < 0 {
+		t.Fatalf("PingTunnel failed: rtt=%d err=%v", rtt, err)
+	}
+
+	gs := app.GetAllStatus()
+	if gs.Tunnels["t1"].LatencyMs != rtt {
+		t.Fatalf("expected LatencyMs=%d, got %d", rtt, gs.Tunnels["t1"].LatencyMs)
+	}
+
+	disc := app.DisconnectTunnel("t1")
+	if disc.LatencyMs != -1 {
+		t.Fatalf("expected LatencyMs=-1 after disconnect, got %d", disc.LatencyMs)
+	}
+
+	if rttAfter, err := app.PingTunnel("t1"); err == nil || rttAfter != -1 {
+		t.Fatalf("expected PingTunnel while disconnected to fail with -1, got rtt=%d err=%v", rttAfter, err)
+	}
+}

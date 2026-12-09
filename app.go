@@ -48,6 +48,7 @@ type TunnelStatus struct {
 	Protocol   string     `json:"protocol"`
 	Summary    string     `json:"summary"`
 	LastError  string     `json:"lastError"`
+	LatencyMs  int64      `json:"latencyMs"`
 	Logs       []LogEntry `json:"logs"`
 }
 
@@ -71,6 +72,7 @@ type TunnelInstance struct {
 	protocol     string
 	summary      string
 	lastError    string
+	latencyMs    int64
 	logs         []LogEntry
 	chain        *sshchain.Chain
 	proxySrv     *proxy.Server
@@ -85,6 +87,7 @@ func newTunnelInstance(t config.TunnelConfig) *TunnelInstance {
 		state:      StateDisconnected,
 		listenPort: t.ListenPort,
 		protocol:   string(t.Protocol),
+		latencyMs:  -1,
 		summary:    "就绪，配置跳板后点击启动代理隧道",
 	}
 }
@@ -102,6 +105,7 @@ func (inst *TunnelInstance) snapshotLocked() TunnelStatus {
 		Protocol:   inst.protocol,
 		Summary:    inst.summary,
 		LastError:  inst.lastError,
+		LatencyMs:  inst.latencyMs,
 		Logs:       logsCopy,
 	}
 }
@@ -306,7 +310,7 @@ func (a *App) ClearTunnelLogs(tunnelID string) TunnelStatus {
 	inst := a.instances[tunnelID]
 	a.mu.Unlock()
 	if inst == nil {
-		return TunnelStatus{ID: tunnelID, State: StateDisconnected}
+		return TunnelStatus{ID: tunnelID, State: StateDisconnected, LatencyMs: -1}
 	}
 
 	inst.mu.Lock()
@@ -358,7 +362,7 @@ func (a *App) ConnectTunnel(tunnelID string, cfg config.AppConfig) (TunnelStatus
 	target, ok := cfg.FindTunnel(tunnelID)
 	if !ok {
 		err := fmt.Errorf("未找到 ID 为 %q 的隧道配置", tunnelID)
-		return TunnelStatus{ID: tunnelID, State: StateError, LastError: err.Error(), Summary: err.Error()}, err
+		return TunnelStatus{ID: tunnelID, State: StateError, LastError: err.Error(), Summary: err.Error(), LatencyMs: -1}, err
 	}
 	return a.connectSingleTunnel(target)
 }
@@ -372,6 +376,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 		inst.state = StateError
 		inst.lastError = err.Error()
 		inst.summary = err.Error()
+		inst.latencyMs = -1
 		snap := inst.snapshotLocked()
 		inst.mu.Unlock()
 
@@ -412,6 +417,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 			inst.state = StateError
 			inst.lastError = err.Error()
 			inst.summary = err.Error()
+			inst.latencyMs = -1
 			snap := inst.snapshotLocked()
 			inst.mu.Unlock()
 
@@ -433,6 +439,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	inst.listenAddr = net.JoinHostPort(target.ListenAddr, strconv.Itoa(target.ListenPort))
 	inst.protocol = string(target.Protocol)
 	inst.lastError = ""
+	inst.latencyMs = -1
 	inst.summary = fmt.Sprintf("正在建立 %d 级 SSH 跳板链路...", len(target.Hops))
 	connectingSnap := inst.snapshotLocked()
 	inst.mu.Unlock()
@@ -452,6 +459,9 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 		},
 		OnDisconnect: func(hopIdx int, discErr error) {
 			a.handleUnexpectedDisconnect(inst, token, hopIdx, discErr)
+		},
+		OnLatency: func(rttMs int64) {
+			a.updateTunnelLatency(inst, token, rttMs)
 		},
 	})
 	cancelDial()
@@ -531,7 +541,66 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	a.appendTunnelLog(inst, "success", fmt.Sprintf("本地代理已就绪: %s [%s]，共 %d 跳", snap.ListenAddr, target.Protocol, snap.HopCount))
 	a.emitTunnelStatus(snap)
 	a.emitGlobalStatus()
+	go a.pingInstanceOnce(inst, token)
 	return snap, nil
+}
+
+// PingTunnel 立即触发指定隧道发送一次 keepalive@openssh.com 心跳并返回最新延迟（毫秒）。
+func (a *App) PingTunnel(tunnelID string) (int64, error) {
+	a.mu.Lock()
+	inst := a.instances[tunnelID]
+	a.mu.Unlock()
+	if inst == nil {
+		return -1, errors.New("隧道未连接")
+	}
+
+	inst.mu.Lock()
+	chain := inst.chain
+	connected := inst.state == StateConnected
+	token := inst.sessionToken
+	inst.mu.Unlock()
+
+	if !connected || chain == nil {
+		return -1, errors.New("隧道未连接")
+	}
+
+	rttMs, err := chain.Ping(context.Background())
+	if err != nil {
+		a.updateTunnelLatency(inst, token, -1)
+		return -1, err
+	}
+	a.updateTunnelLatency(inst, token, rttMs)
+	return rttMs, nil
+}
+
+func (a *App) pingInstanceOnce(inst *TunnelInstance, token uint64) {
+	inst.mu.Lock()
+	if inst.sessionToken != token || inst.state != StateConnected || inst.chain == nil {
+		inst.mu.Unlock()
+		return
+	}
+	chain := inst.chain
+	inst.mu.Unlock()
+
+	rttMs, err := chain.Ping(context.Background())
+	if err != nil {
+		a.updateTunnelLatency(inst, token, -1)
+		return
+	}
+	a.updateTunnelLatency(inst, token, rttMs)
+}
+
+func (a *App) updateTunnelLatency(inst *TunnelInstance, token uint64, rttMs int64) {
+	inst.mu.Lock()
+	if inst.sessionToken != token || inst.state != StateConnected {
+		inst.mu.Unlock()
+		return
+	}
+	inst.latencyMs = rttMs
+	snap := inst.snapshotLocked()
+	inst.mu.Unlock()
+
+	a.emitTunnelStatus(snap)
 }
 
 // DisconnectTunnel 仅断开或取消指定 ID 的隧道实例，不影响其他隧道。
@@ -540,7 +609,7 @@ func (a *App) DisconnectTunnel(tunnelID string) TunnelStatus {
 	inst := a.instances[tunnelID]
 	a.mu.Unlock()
 	if inst == nil {
-		return TunnelStatus{ID: tunnelID, State: StateDisconnected, Summary: "已断开连接"}
+		return TunnelStatus{ID: tunnelID, State: StateDisconnected, Summary: "已断开连接", LatencyMs: -1}
 	}
 
 	inst.mu.Lock()
@@ -554,6 +623,7 @@ func (a *App) DisconnectTunnel(tunnelID string) TunnelStatus {
 	inst.state = StateDisconnected
 	inst.hopCount = 0
 	inst.lastError = ""
+	inst.latencyMs = -1
 	inst.summary = "已断开连接"
 	snap := inst.snapshotLocked()
 	inst.mu.Unlock()
@@ -654,6 +724,7 @@ func (a *App) handleUnexpectedDisconnect(inst *TunnelInstance, token uint64, hop
 	inst.chain = nil
 	inst.state = StateError
 	inst.hopCount = 0
+	inst.latencyMs = -1
 	msg := fmt.Sprintf("第 #%d 跳异常断开: %v", hopIdx, err)
 	inst.lastError = msg
 	inst.summary = msg

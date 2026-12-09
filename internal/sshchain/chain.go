@@ -32,6 +32,7 @@ type Options struct {
 	KeepAliveMaxMiss  int
 	OnLog             func(level, msg string)
 	OnDisconnect      func(hopIndex int, err error)
+	OnLatency         func(rttMs int64)
 }
 
 func (o Options) withDefaults() Options {
@@ -266,14 +267,16 @@ func expandUserPath(p string) (string, error) {
 }
 
 func (c *Chain) startKeepAlives() {
-	for _, h := range c.hops {
+	lastIdx := len(c.hops) - 1
+	for i, h := range c.hops {
 		hop := h
+		isLast := i == lastIdx
 		c.wg.Add(1)
-		go c.keepAliveLoop(hop)
+		go c.keepAliveLoop(hop, isLast)
 	}
 }
 
-func (c *Chain) keepAliveLoop(hop hopConn) {
+func (c *Chain) keepAliveLoop(hop hopConn, isLast bool) {
 	defer c.wg.Done()
 
 	waitCh := make(chan error, 1)
@@ -299,7 +302,11 @@ func (c *Chain) keepAliveLoop(hop hopConn) {
 			c.handleUnexpectedDisconnect(hop.index, err)
 			return
 		case <-ticker.C:
-			if err := c.sendKeepAlive(hop.client); err != nil {
+			rttMs, err := c.sendKeepAlive(c.ctx, hop.client)
+			if err != nil {
+				if isLast && c.opts.OnLatency != nil {
+					c.opts.OnLatency(-1)
+				}
 				misses++
 				if c.opts.OnLog != nil {
 					c.opts.OnLog("warn", fmt.Sprintf("[#%d] 心跳响应超时 (%d/%d): %v", hop.index, misses, c.opts.KeepAliveMaxMiss, err))
@@ -310,13 +317,20 @@ func (c *Chain) keepAliveLoop(hop hopConn) {
 				}
 			} else {
 				misses = 0
+				if isLast && c.opts.OnLatency != nil {
+					c.opts.OnLatency(rttMs)
+				}
 			}
 		}
 	}
 }
 
-func (c *Chain) sendKeepAlive(client *ssh.Client) error {
+func (c *Chain) sendKeepAlive(ctx context.Context, client *ssh.Client) (int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	errCh := make(chan error, 1)
+	start := time.Now()
 	go func() {
 		_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
 		errCh <- err
@@ -327,12 +341,36 @@ func (c *Chain) sendKeepAlive(client *ssh.Client) error {
 
 	select {
 	case <-c.ctx.Done():
-		return c.ctx.Err()
+		return -1, c.ctx.Err()
+	case <-ctx.Done():
+		return -1, ctx.Err()
 	case err := <-errCh:
-		return err
+		if err != nil {
+			return -1, err
+		}
+		return time.Since(start).Milliseconds(), nil
 	case <-timer.C:
-		return errors.New("keepalive timeout")
+		return -1, errors.New("keepalive timeout")
 	}
+}
+
+// Ping 立即向最后一级 SSH 跳板发送一次 keepalive@openssh.com 请求并测量往返延迟（毫秒）。
+func (c *Chain) Ping(ctx context.Context) (int64, error) {
+	if c == nil {
+		return -1, errors.New("SSH 隧道未连接或已断开")
+	}
+	c.mu.RLock()
+	closed := c.closed
+	var last *ssh.Client
+	if len(c.hops) > 0 {
+		last = c.hops[len(c.hops)-1].client
+	}
+	c.mu.RUnlock()
+
+	if closed || last == nil {
+		return -1, errors.New("SSH 隧道未连接或已断开")
+	}
+	return c.sendKeepAlive(ctx, last)
 }
 
 func (c *Chain) handleUnexpectedDisconnect(hopIndex int, err error) {

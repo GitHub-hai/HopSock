@@ -37,6 +37,7 @@ document.addEventListener("alpine:init", () => {
     dragOverPos: null,
     isDraggingTunnel: false,
     copiedTip: false,
+    pinging: false,
     showSecrets: {},
     saveTimer: null,
     suppressAutoSave: false,
@@ -214,6 +215,7 @@ document.addEventListener("alpine:init", () => {
         protocol: "mixed",
         summary: "就绪，配置跳板后点击启动代理隧道",
         lastError: "",
+        latencyMs: -1,
         logs: [],
       };
     },
@@ -304,6 +306,28 @@ document.addEventListener("alpine:init", () => {
 
     get hasAllBusy() {
       return this.config.tunnels.length > 0 && this.config.tunnels.every((t) => this.isTunnelBusy(t.id));
+    },
+
+    get latencyText() {
+      const ms = this.activeStatus.latencyMs;
+      if (typeof ms === "number" && ms >= 0) {
+        return `${ms} ms`;
+      }
+      return "-- ms";
+    },
+
+    get latencyBadgeClass() {
+      const ms = this.activeStatus.latencyMs;
+      if (typeof ms !== "number" || ms < 0) {
+        return "text-slate-400";
+      }
+      if (ms < 100) {
+        return "text-emerald-400";
+      }
+      if (ms <= 300) {
+        return "text-amber-400";
+      }
+      return "text-rose-400";
     },
 
     get statusBarText() {
@@ -651,6 +675,30 @@ document.addEventListener("alpine:init", () => {
       if (!window.go || !window.go.main || !window.go.main.App) return;
       const gs = await window.go.main.App.DisconnectAll();
       if (gs) this.applyGlobalStatus(gs);
+    },
+
+    async pingActiveTunnel() {
+      if (!this.isConnected || this.pinging) return;
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.PingTunnel) {
+        return;
+      }
+      const tid = this.activeTunnel.id;
+      this.pinging = true;
+      const started = Date.now();
+      try {
+        const rttMs = await window.go.main.App.PingTunnel(tid);
+        const prev = this.tunnelStatuses[tid] || this.defaultTunnelStatus(tid);
+        this.applyTunnelStatus({ ...prev, latencyMs: typeof rttMs === "number" ? rttMs : -1 });
+      } catch (err) {
+        const prev = this.tunnelStatuses[tid] || this.defaultTunnelStatus(tid);
+        this.applyTunnelStatus({ ...prev, latencyMs: -1 });
+      } finally {
+        const elapsed = Date.now() - started;
+        if (elapsed < 220) {
+          await new Promise((r) => setTimeout(r, 220 - elapsed));
+        }
+        this.pinging = false;
+      }
     },
 
     async copyEndpoint() {

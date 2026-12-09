@@ -268,4 +268,46 @@ func TestConnectErrorReportsExactHopAndCleansUp(t *testing.T) {
 	}
 }
 
+func TestKeepAliveRTTCallbackAndPing(t *testing.T) {
+	hop1 := startTestSSHServer(t, "u1", "pw1", nil)
+	h1, p1 := splitHostPort(t, hop1.addr)
+
+	latCh := make(chan int64, 4)
+	chain, err := Connect(context.Background(), []config.HopConfig{
+		{ID: "1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+	}, Options{
+		DialTimeout:       3 * time.Second,
+		KeepAliveInterval: 100 * time.Millisecond,
+		KeepAliveTimeout:  1 * time.Second,
+		OnLatency: func(rttMs int64) {
+			select {
+			case latCh <- rttMs:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+
+	rtt, err := chain.Ping(context.Background())
+	if err != nil || rtt < 0 {
+		t.Fatalf("Ping failed: rtt=%d err=%v", rtt, err)
+	}
+
+	select {
+	case cbRTT := <-latCh:
+		if cbRTT < 0 {
+			t.Fatalf("expected non-negative OnLatency callback, got %d", cbRTT)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("timed out waiting for OnLatency callback from keepalive")
+	}
+
+	chain.Close()
+	if closedRTT, err := chain.Ping(context.Background()); err == nil || closedRTT != -1 {
+		t.Fatalf("expected Ping after Close to fail with -1, got rtt=%d err=%v", closedRTT, err)
+	}
+}
+
 var _ = binary.BigEndian
