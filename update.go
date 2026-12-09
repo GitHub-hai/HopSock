@@ -1,0 +1,584 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	goruntime "runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+var githubAPIBaseURL = "https://api.github.com"
+
+// UpdateInfo 描述 GitHub 最新版本检查结果及当前平台匹配到的下载直链。
+type UpdateInfo struct {
+	HasUpdate      bool   `json:"has_update"`
+	CurrentVersion string `json:"current_version"`
+	LatestVersion  string `json:"latest_version"`
+	ReleaseNotes   string `json:"release_notes"`
+	HTMLURL        string `json:"html_url"`
+	DownloadURL    string `json:"download_url"`
+}
+
+// UpdateProgress 描述自更新下载与安装阶段进度。
+type UpdateProgress struct {
+	Percent    int    `json:"percent"`
+	Downloaded int64  `json:"downloaded"`
+	Total      int64  `json:"total"`
+	Stage      string `json:"stage"`
+	Message    string `json:"message"`
+}
+
+type githubAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+}
+
+type githubRelease struct {
+	TagName string        `json:"tag_name"`
+	Body    string        `json:"body"`
+	HTMLURL string        `json:"html_url"`
+	Assets  []githubAsset `json:"assets"`
+}
+
+func cleanupOldUpdateFiles() {
+	exePath, err := os.Executable()
+	if err != nil {
+		return
+	}
+	cleanupOldUpdateFilesInDir(filepath.Dir(exePath))
+}
+
+func cleanupOldUpdateFilesInDir(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		if strings.HasSuffix(strings.ToLower(entry.Name()), ".old") {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
+}
+
+func parseGitHubRepo(repoURL string) (owner, repo string, err error) {
+	u, err := url.Parse(strings.TrimSpace(repoURL))
+	if err != nil {
+		return "", "", fmt.Errorf("解析仓库地址失败: %w", err)
+	}
+	trimmed := strings.Trim(u.Path, "/")
+	parts := strings.Split(trimmed, "/")
+	if len(parts) < 2 {
+		return "", "", fmt.Errorf("无效的 GitHub 仓库路径: %q", repoURL)
+	}
+	owner = strings.TrimSpace(parts[0])
+	repo = strings.TrimSuffix(strings.TrimSpace(parts[1]), ".git")
+	if owner == "" || repo == "" {
+		return "", "", fmt.Errorf("无法识别 GitHub owner/repo: %q", repoURL)
+	}
+	return owner, repo, nil
+}
+
+func parseSemver(raw string) (parts []int, prerelease string, ok bool) {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "v")
+	s = strings.TrimPrefix(s, "V")
+	if s == "" {
+		return nil, "", false
+	}
+	if plusIdx := strings.IndexByte(s, '+'); plusIdx >= 0 {
+		s = s[:plusIdx]
+	}
+	if dashIdx := strings.IndexByte(s, '-'); dashIdx >= 0 {
+		prerelease = s[dashIdx+1:]
+		s = s[:dashIdx]
+	}
+	if s == "" {
+		return nil, "", false
+	}
+	segs := strings.Split(s, ".")
+	parts = make([]int, len(segs))
+	for i, seg := range segs {
+		if seg == "" {
+			return nil, "", false
+		}
+		n, err := strconv.Atoi(seg)
+		if err != nil || n < 0 {
+			return nil, "", false
+		}
+		parts[i] = n
+	}
+	return parts, prerelease, true
+}
+
+func isReleaseSemver(raw string) bool {
+	_, _, ok := parseSemver(raw)
+	return ok
+}
+
+func isNewerVersion(current, latest string) bool {
+	curParts, curPre, curOK := parseSemver(current)
+	latParts, latPre, latOK := parseSemver(latest)
+	if !curOK || !latOK {
+		return false
+	}
+
+	maxLen := len(curParts)
+	if len(latParts) > maxLen {
+		maxLen = len(latParts)
+	}
+	for i := 0; i < maxLen; i++ {
+		var c, l int
+		if i < len(curParts) {
+			c = curParts[i]
+		}
+		if i < len(latParts) {
+			l = latParts[i]
+		}
+		if l != c {
+			return l > c
+		}
+	}
+
+	// 同核心版本号下，正式版高于预发布版
+	if curPre != "" && latPre == "" {
+		return true
+	}
+	if curPre == "" && latPre != "" {
+		return false
+	}
+	return latPre > curPre
+}
+
+func expectedAssetName(goos string) string {
+	switch goos {
+	case "windows":
+		return "hopsock-windows-amd64.exe"
+	case "linux":
+		return "hopsock-linux-amd64.tar.gz"
+	case "darwin":
+		return "hopsock-macos-universal.zip"
+	default:
+		return ""
+	}
+}
+
+func matchReleaseAsset(assets []githubAsset, goos string) string {
+	target := expectedAssetName(goos)
+	if target == "" {
+		return ""
+	}
+	for _, asset := range assets {
+		if strings.EqualFold(strings.TrimSpace(asset.Name), target) {
+			return strings.TrimSpace(asset.BrowserDownloadURL)
+		}
+	}
+	return ""
+}
+
+func newUpdateHTTPClient(timeout time.Duration) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = http.ProxyFromEnvironment
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+	}
+}
+
+func (a *App) emitUpdateProgress(p UpdateProgress) {
+	if a.ctx == nil {
+		return
+	}
+	runtime.EventsEmit(a.ctx, "update:progress", p)
+}
+
+// CheckUpdate 请求 GitHub Releases API 检测是否存在新版本。
+func (a *App) CheckUpdate() (*UpdateInfo, error) {
+	fallbackURL := strings.TrimRight(RepoURL, "/") + "/releases/latest"
+	if !isReleaseSemver(Version) {
+		return &UpdateInfo{
+			HasUpdate:      false,
+			CurrentVersion: Version,
+			HTMLURL:        fallbackURL,
+		}, nil
+	}
+
+	owner, repo, err := parseGitHubRepo(RepoURL)
+	if err != nil {
+		return nil, err
+	}
+
+	apiURL := fmt.Sprintf("%s/repos/%s/%s/releases/latest", strings.TrimRight(githubAPIBaseURL, "/"), owner, repo)
+	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "HopSock/"+Version)
+
+	client := newUpdateHTTPClient(5 * time.Second)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub API 返回异常状态码: %d", resp.StatusCode)
+	}
+
+	var rel githubRelease
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2*1024*1024)).Decode(&rel); err != nil {
+		return nil, fmt.Errorf("解析 GitHub Release 响应失败: %w", err)
+	}
+
+	htmlURL := strings.TrimSpace(rel.HTMLURL)
+	if htmlURL == "" {
+		htmlURL = fallbackURL
+	}
+
+	a.mu.Lock()
+	a.latestReleaseURL = htmlURL
+	a.mu.Unlock()
+
+	return &UpdateInfo{
+		HasUpdate:      isNewerVersion(Version, rel.TagName),
+		CurrentVersion: Version,
+		LatestVersion:  strings.TrimSpace(rel.TagName),
+		ReleaseNotes:   rel.Body,
+		HTMLURL:        htmlURL,
+		DownloadURL:    matchReleaseAsset(rel.Assets, goruntime.GOOS),
+	}, nil
+}
+
+func validateUpdateDownloadURL(rawURL string) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("无效的下载地址: %w", err)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return nil
+	case "http":
+		host := strings.ToLower(u.Hostname())
+		if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+			return nil
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+		return errors.New("出于安全要求，仅允许 HTTPS 下载地址")
+	default:
+		return fmt.Errorf("不支持的下载地址协议: %s", u.Scheme)
+	}
+}
+
+// ApplyUpdate 下载并应用新版本（Windows/Linux 支持自动替换并重启，macOS 打开 Release 页面）。
+func (a *App) ApplyUpdate(downloadURL string) error {
+	if !a.updating.CompareAndSwap(false, true) {
+		return errors.New("正在执行更新，请勿重复操作")
+	}
+	defer a.updating.Store(false)
+
+	a.mu.Lock()
+	releaseURL := a.latestReleaseURL
+	a.mu.Unlock()
+	if releaseURL == "" {
+		releaseURL = strings.TrimRight(RepoURL, "/") + "/releases/latest"
+	}
+
+	cleanURL := strings.TrimSpace(downloadURL)
+	if goruntime.GOOS == "darwin" || cleanURL == "" {
+		if a.ctx != nil {
+			runtime.BrowserOpenURL(a.ctx, releaseURL)
+		}
+		return nil
+	}
+
+	if err := validateUpdateDownloadURL(cleanURL); err != nil {
+		return err
+	}
+
+	exePath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("获取当前程序路径失败: %w", err)
+	}
+	exeDir := filepath.Dir(exePath)
+
+	downloadedPath, err := a.downloadUpdateFile(cleanURL, exeDir)
+	if err != nil {
+		return err
+	}
+
+	var stagedPath string
+	switch goruntime.GOOS {
+	case "windows":
+		if err := verifyWindowsPEHeader(downloadedPath); err != nil {
+			_ = os.Remove(downloadedPath)
+			return err
+		}
+		stagedPath = downloadedPath
+	case "linux":
+		a.emitUpdateProgress(UpdateProgress{
+			Percent: 100,
+			Stage:   "extracting",
+			Message: "正在解压更新包...",
+		})
+		extractedPath, err := extractBinaryFromTarGz(downloadedPath, exeDir)
+		_ = os.Remove(downloadedPath)
+		if err != nil {
+			return err
+		}
+		if err := os.Chmod(extractedPath, 0o755); err != nil {
+			_ = os.Remove(extractedPath)
+			return fmt.Errorf("设置更新文件权限失败: %w", err)
+		}
+		stagedPath = extractedPath
+	default:
+		_ = os.Remove(downloadedPath)
+		if a.ctx != nil {
+			runtime.BrowserOpenURL(a.ctx, releaseURL)
+		}
+		return nil
+	}
+
+	a.emitUpdateProgress(UpdateProgress{
+		Percent: 100,
+		Stage:   "installing",
+		Message: "正在替换程序...",
+	})
+
+	oldPath := exePath + ".old"
+	_ = os.Remove(oldPath)
+
+	if err := os.Rename(exePath, oldPath); err != nil {
+		_ = os.Remove(stagedPath)
+		return fmt.Errorf("备份旧版本程序失败: %w", err)
+	}
+
+	if err := os.Rename(stagedPath, exePath); err != nil {
+		_ = os.Rename(oldPath, exePath)
+		_ = os.Remove(stagedPath)
+		return fmt.Errorf("替换新版本程序失败: %w", err)
+	}
+
+	if goruntime.GOOS == "linux" {
+		_ = os.Chmod(exePath, 0o755)
+	}
+
+	// 替换成功后先断开运行中的隧道并保存配置，再启动新进程
+	a.DisconnectAll()
+	a.saveCurrentConfig()
+
+	a.emitUpdateProgress(UpdateProgress{
+		Percent: 100,
+		Stage:   "restarting",
+		Message: "更新完成，正在重启...",
+	})
+
+	cmd := exec.Command(exePath)
+	cmd.Dir = exeDir
+	if err := cmd.Start(); err != nil {
+		_ = os.Rename(exePath, stagedPath)
+		_ = os.Rename(oldPath, exePath)
+		return fmt.Errorf("启动新版本失败: %w", err)
+	}
+
+	a.isQuitting.Store(true)
+	a.stopTray()
+	if a.ctx != nil {
+		runtime.Quit(a.ctx)
+	}
+	return nil
+}
+
+func (a *App) downloadUpdateFile(downloadURL, targetDir string) (string, error) {
+	req, err := http.NewRequest(http.MethodGet, downloadURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "HopSock/"+Version)
+
+	client := newUpdateHTTPClient(10 * time.Minute)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("下载更新失败: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("下载更新失败，服务器返回状态码: %d", resp.StatusCode)
+	}
+
+	tmpFile, err := os.CreateTemp(targetDir, "hopsock-update-*.tmp")
+	if err != nil {
+		return "", fmt.Errorf("创建临时更新文件失败: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+
+	cleanupTmp := true
+	defer func() {
+		_ = tmpFile.Close()
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	total := resp.ContentLength
+	var downloaded int64
+	lastPercent := -1
+	lastEmit := time.Time{}
+
+	a.emitUpdateProgress(UpdateProgress{
+		Percent:    0,
+		Downloaded: 0,
+		Total:      total,
+		Stage:      "downloading",
+		Message:    "正在下载更新...",
+	})
+
+	buf := make([]byte, 32*1024)
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := tmpFile.Write(buf[:n]); writeErr != nil {
+				return "", fmt.Errorf("写入临时更新文件失败: %w", writeErr)
+			}
+			downloaded += int64(n)
+
+			percent := 0
+			if total > 0 {
+				percent = int(downloaded * 100 / total)
+				if percent > 99 {
+					percent = 99
+				}
+			}
+			now := time.Now()
+			if percent != lastPercent || lastEmit.IsZero() || now.Sub(lastEmit) >= 120*time.Millisecond {
+				lastPercent = percent
+				lastEmit = now
+				a.emitUpdateProgress(UpdateProgress{
+					Percent:    percent,
+					Downloaded: downloaded,
+					Total:      total,
+					Stage:      "downloading",
+					Message:    "正在下载更新...",
+				})
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return "", fmt.Errorf("读取更新数据流失败: %w", readErr)
+		}
+	}
+
+	if downloaded == 0 {
+		return "", errors.New("下载的更新文件为空")
+	}
+
+	if err := tmpFile.Close(); err != nil {
+		return "", fmt.Errorf("保存临时更新文件失败: %w", err)
+	}
+
+	a.emitUpdateProgress(UpdateProgress{
+		Percent:    100,
+		Downloaded: downloaded,
+		Total:      total,
+		Stage:      "downloading",
+		Message:    "下载完成",
+	})
+
+	cleanupTmp = false
+	return tmpPath, nil
+}
+
+func verifyWindowsPEHeader(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("校验更新文件失败: %w", err)
+	}
+	defer f.Close()
+
+	var magic [2]byte
+	if _, err := io.ReadFull(f, magic[:]); err != nil {
+		return errors.New("更新文件格式无效")
+	}
+	if !bytes.Equal(magic[:], []byte{'M', 'Z'}) {
+		return errors.New("下载的文件不是有效的 Windows 可执行文件")
+	}
+	return nil
+}
+
+func extractBinaryFromTarGz(archivePath, targetDir string) (string, error) {
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return "", fmt.Errorf("打开更新压缩包失败: %w", err)
+	}
+	defer f.Close()
+
+	gzr, err := gzip.NewReader(f)
+	if err != nil {
+		return "", fmt.Errorf("解析 gzip 压缩包失败: %w", err)
+	}
+	defer gzr.Close()
+
+	tr := tar.NewReader(gzr)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("读取 tar 更新包失败: %w", err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		base := filepath.Base(hdr.Name)
+		if base == "" || base == "." || base == ".." {
+			continue
+		}
+
+		outFile, err := os.CreateTemp(targetDir, "hopsock-bin-*.tmp")
+		if err != nil {
+			return "", fmt.Errorf("创建解压临时文件失败: %w", err)
+		}
+		outPath := outFile.Name()
+
+		const maxBinarySize = 256 * 1024 * 1024
+		written, copyErr := io.Copy(outFile, io.LimitReader(tr, maxBinarySize+1))
+		closeErr := outFile.Close()
+		if copyErr != nil || closeErr != nil || written == 0 || written > maxBinarySize {
+			_ = os.Remove(outPath)
+			if copyErr != nil {
+				return "", fmt.Errorf("解压更新二进制失败: %w", copyErr)
+			}
+			if closeErr != nil {
+				return "", fmt.Errorf("保存解压二进制失败: %w", closeErr)
+			}
+			return "", errors.New("解压的更新文件大小异常")
+		}
+		return outPath, nil
+	}
+
+	return "", errors.New("更新包中未找到有效可执行文件")
+}

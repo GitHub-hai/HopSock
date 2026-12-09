@@ -40,6 +40,22 @@ document.addEventListener("alpine:init", () => {
     showSecrets: {},
     saveTimer: null,
     suppressAutoSave: false,
+    updateModalOpen: false,
+    updateChecking: false,
+    updateApplying: false,
+    updateProgress: 0,
+    updateStageText: "",
+    updateError: "",
+    updateInfo: {
+      has_update: false,
+      current_version: "",
+      latest_version: "",
+      release_notes: "",
+      html_url: "",
+      download_url: "",
+    },
+    statusNotice: "",
+    statusNoticeTimer: null,
 
     async init() {
       await this.loadInitialData();
@@ -68,7 +84,20 @@ document.addEventListener("alpine:init", () => {
             this.$nextTick(() => this.scrollLogsToBottom());
           }
         });
+        window.runtime.EventsOn("update:progress", (p) => {
+          if (!p) return;
+          if (typeof p.percent === "number") {
+            this.updateProgress = p.percent;
+          }
+          if (p.message) {
+            this.updateStageText = p.message;
+          }
+        });
       }
+
+      setTimeout(() => {
+        this.checkForUpdates(false);
+      }, 1500);
     },
 
     async loadInitialData() {
@@ -278,12 +307,24 @@ document.addEventListener("alpine:init", () => {
     },
 
     get statusBarText() {
+      if (this.statusNotice) return this.statusNotice;
       const st = this.activeStatus;
       if (st.lastError) return st.lastError;
       if (st.summary) return st.summary;
       if (st.logs && st.logs.length > 0) return st.logs[st.logs.length - 1].message;
       if (this.globalLogs.length > 0) return this.globalLogs[this.globalLogs.length - 1].message;
       return "就绪";
+    },
+
+    showStatusNotice(msg, duration = 3500) {
+      if (this.statusNoticeTimer) {
+        clearTimeout(this.statusNoticeTimer);
+      }
+      this.statusNotice = msg;
+      this.statusNoticeTimer = setTimeout(() => {
+        this.statusNotice = "";
+        this.statusNoticeTimer = null;
+      }, duration);
     },
 
     tunnelTabLabel(t) {
@@ -649,6 +690,64 @@ document.addEventListener("alpine:init", () => {
       const target = this.repoURL || "https://github.com/GitHub-hai/HopSock";
       if (window.runtime && window.runtime.BrowserOpenURL) {
         window.runtime.BrowserOpenURL(target);
+      }
+    },
+
+    async checkForUpdates(manual = false) {
+      if (this.updateChecking) return;
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.CheckUpdate) {
+        return;
+      }
+      this.updateChecking = true;
+      try {
+        const info = await window.go.main.App.CheckUpdate();
+        if (info && info.has_update) {
+          this.updateInfo = info;
+          this.updateError = "";
+          this.updateProgress = 0;
+          this.updateStageText = "";
+          this.updateModalOpen = true;
+        } else if (manual) {
+          this.showStatusNotice("当前已是最新版本");
+        }
+      } catch (err) {
+        if (manual) {
+          this.showStatusNotice("检查更新失败，请稍后重试");
+        }
+      } finally {
+        this.updateChecking = false;
+      }
+    },
+
+    closeUpdateModal() {
+      if (this.updateApplying) return;
+      this.updateModalOpen = false;
+      this.updateError = "";
+    },
+
+    openReleasePage() {
+      const target = (this.updateInfo && this.updateInfo.html_url) || `${this.repoURL || "https://github.com/GitHub-hai/HopSock"}/releases/latest`;
+      if (window.runtime && window.runtime.BrowserOpenURL) {
+        window.runtime.BrowserOpenURL(target);
+      }
+    },
+
+    async startUpdate() {
+      if (this.updateApplying) return;
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.ApplyUpdate) {
+        return;
+      }
+      this.updateApplying = true;
+      this.updateError = "";
+      this.updateProgress = 0;
+      this.updateStageText = "正在下载...";
+      try {
+        await window.go.main.App.ApplyUpdate((this.updateInfo && this.updateInfo.download_url) || "");
+        this.updateApplying = false;
+        this.updateModalOpen = false;
+      } catch (err) {
+        this.updateApplying = false;
+        this.updateError = String(err || "更新失败");
       }
     },
 

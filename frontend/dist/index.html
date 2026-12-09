@@ -40,7 +40,15 @@
         </div>
         <div class="flex items-center gap-1.5 min-w-0">
           <span class="text-sm font-semibold tracking-tight text-white">HopSock</span>
-          <span class="font-mono-code rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-slate-400" x-text="version"></span>
+          <button
+            type="button"
+            @click="checkForUpdates(true)"
+            :disabled="updateChecking"
+            title="点击检查更新"
+            aria-label="点击检查更新"
+            class="no-drag font-mono-code cursor-pointer rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-slate-400 transition-colors hover:bg-indigo-500/20 hover:text-indigo-200 disabled:cursor-wait disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            x-text="version"
+          ></button>
           <button
             type="button"
             @click="openRepo"
@@ -715,6 +723,88 @@
         </div>
       </button>
     </footer>
+
+    <!-- 新版本确认弹窗 -->
+    <div
+      x-show="updateModalOpen"
+      x-transition:enter="transition ease-out duration-150"
+      x-transition:enter-start="opacity-0"
+      x-transition:enter-end="opacity-100"
+      x-transition:leave="transition ease-in duration-100"
+      x-transition:leave-start="opacity-100"
+      x-transition:leave-end="opacity-0"
+      @keydown.escape.window="if (!updateApplying) closeUpdateModal()"
+      @click.self="if (!updateApplying) closeUpdateModal()"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+    >
+      <div class="glass-card w-full max-w-[348px] rounded-2xl border border-white/15 bg-slate-900/95 p-4 shadow-2xl space-y-3">
+        <!-- 标题与版本对比 -->
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400 ring-1 ring-emerald-400/30">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12"></path>
+                <path d="M7 10l5 5 5-5"></path>
+                <path d="M5 21h14"></path>
+              </svg>
+            </span>
+            <h2 class="text-sm font-semibold text-white truncate">发现新版本</h2>
+          </div>
+          <span class="font-mono-code shrink-0 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300 ring-1 ring-emerald-500/30">
+            <span x-text="updateInfo.current_version"></span>
+            <span class="mx-1 text-slate-400">→</span>
+            <span x-text="updateInfo.latest_version"></span>
+          </span>
+        </div>
+
+        <!-- 更新日志 -->
+        <div class="rounded-xl border border-white/[0.08] bg-[#070a12]/90 p-2.5">
+          <div class="mb-1 text-[10px] font-medium uppercase tracking-wider text-slate-400">更新说明</div>
+          <div
+            class="custom-scroll max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-300 select-text"
+            x-text="updateInfo.release_notes || '暂无更新说明，可点击查看详情前往 GitHub Release 页面。'"
+          ></div>
+        </div>
+
+        <!-- 错误提示 -->
+        <div
+          x-show="updateError"
+          class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300 break-words"
+          x-text="updateError"
+        ></div>
+
+        <!-- 底部操作区 -->
+        <div class="flex items-center gap-2 pt-0.5">
+          <button
+            type="button"
+            @click="closeUpdateModal"
+            :disabled="updateApplying"
+            class="cursor-pointer rounded-lg bg-slate-800/90 px-2.5 py-2 text-xs font-medium text-slate-300 ring-1 ring-white/10 transition-colors hover:bg-slate-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >暂不更新</button>
+          <button
+            type="button"
+            @click="openReleasePage"
+            class="cursor-pointer rounded-lg bg-slate-800/90 px-2.5 py-2 text-xs font-medium text-slate-300 ring-1 ring-white/10 transition-colors hover:bg-slate-700 hover:text-white"
+          >查看详情</button>
+          <button
+            type="button"
+            @click="startUpdate"
+            :disabled="updateApplying"
+            class="relative flex flex-1 min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg bg-gradient-to-r from-emerald-600 to-teal-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_0_18px_-4px_rgba(16,185,129,0.55)] transition-all hover:brightness-110 disabled:cursor-wait"
+          >
+            <span
+              x-show="updateApplying"
+              class="absolute inset-y-0 left-0 bg-emerald-300/30 transition-all duration-150"
+              :style="`width: ${Math.max(0, Math.min(100, updateProgress))}%`"
+            ></span>
+            <span
+              class="relative z-10 truncate"
+              x-text="updateApplying ? `${updateStageText || '正在下载'} ${updateProgress}%` : '立即更新'"
+            ></span>
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </body>
 </html>

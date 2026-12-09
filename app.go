@@ -120,8 +120,10 @@ type App struct {
 	trayEndOnce    sync.Once
 	cleanupOnce    sync.Once
 	quitOnce       sync.Once
-	restoringUntil time.Time
-	trayEnd        func()
+	restoringUntil   time.Time
+	trayEnd          func()
+	updating         atomic.Bool
+	latestReleaseURL string
 }
 
 // NewApp 创建 HopSock 应用实例。
@@ -139,6 +141,7 @@ func NewApp() *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	cleanupOldUpdateFiles()
 	cfg, meta, err := config.Load()
 
 	a.mu.Lock()
