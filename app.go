@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/energye/systray"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"hopsock/internal/config"
@@ -126,6 +127,9 @@ type App struct {
 	quitOnce       sync.Once
 	restoringUntil   time.Time
 	trayEnd          func()
+	trayShowItem     *systray.MenuItem
+	trayDiscItem     *systray.MenuItem
+	trayQuitItem     *systray.MenuItem
 	updating         atomic.Bool
 	latestReleaseURL string
 }
@@ -266,6 +270,7 @@ func (a *App) SaveConfig(cfg config.AppConfig) error {
 	a.cfg = cfg
 	a.syncInstancesLocked(cfg)
 	a.mu.Unlock()
+	a.updateTrayLanguage(cfg.Language)
 	return nil
 }
 

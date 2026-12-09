@@ -1,35 +1,130 @@
+<div align="center">
+
 # HopSock
 
-基于 **Go + Wails v2** 的轻量级多级 SSH 跳板代理桌面工具，支持多隧道并发与按端口分流。
+**[简体中文](README.md)** | **[English](README_EN.md)**
+
+[![Release](https://img.shields.io/github/v/release/GitHub-hai/HopSock?style=flat-square&color=10b981)](https://github.com/GitHub-hai/HopSock/releases/latest)
+[![Go Version](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
+[![Wails](https://img.shields.io/badge/Wails-v2-DF0000?style=flat-square)](https://wails.io)
+[![License](https://img.shields.io/badge/License-MIT-6366f1?style=flat-square)](LICENSE)
+
+基于 **Go + Wails v2** 构建的轻量级桌面多级 SSH 跳板代理工具，专为内网穿透与 **Proxifier** 分流场景打造。
+
+</div>
+
+---
 
 ## 核心特性
 
-- **多级 SSH 链式拨号**：逐级嵌套隧道连接，内置超时控制、`keepalive@openssh.com` 心跳保活与逆序安全断连。
-- **多协议本地代理**：支持 `Mixed (HTTP+SOCKS5+SOCKS4 自动分流)`、`SOCKS5`、`HTTP/HTTPS CONNECT`、`SOCKS4/4a`。
-- **多隧道并发与排序**：顶部标签栏横向滚轮切换 + 快捷下拉拖拽排序，独立启停与本地端口冲突检测，适配 Proxifier 等分流工具。
-- **配置透明加密**：配置持久化于 `~/.hopsock/hopsock.json`（`0700` 目录 / `0600` 文件），自动迁移旧版配置，敏感密码与 Passphrase 使用设备绑定密钥 + AES-256-GCM（`enc:v1:`）加密存储。
+- **多级 SSH 链式跳板**
+  - 按顺序逐级嵌套建立 SSH 隧道（第 1 跳 → 第 2 跳 → ... → 第 N 跳），任一跳失败时自动逆序安全释放已建连接。
+  - 每级跳板独立支持 **密码认证**（含 Keyboard-Interactive）与 **私钥认证**（支持加密私钥 Passphrase 及原生文件选择）。
+  - 内置 `keepalive@openssh.com` 心跳保活（默认 15s 间隔 / 10s 超时 / 连续 3 次超时断开通知），有效防止中间防火墙静默断开连接。
+
+- **多隧道并发与端口分流**
+  - 支持同时创建并运行多条独立隧道，每条隧道可配置独立的本地监听地址（`127.0.0.1` 仅本机 / `0.0.0.0` 开放局域网）、监听端口与代理协议。
+  - 原生支持 `Mixed`（单端口自动识别 HTTP / SOCKS5 / SOCKS4）、`SOCKS5`、`HTTP / HTTPS CONNECT` 与 `SOCKS4 / 4a`。
+  - 顶部胶囊标签栏支持滚轮横向切换，下拉菜单支持列表快速定位与**按住拖拽排序**；启动时自动检测端口冲突并拦截。
+
+- **透明凭据安全加密**
+  - 配置统一持久化在用户目录 `~/.hopsock/hopsock.json`（目录权限 `0700`、文件权限 `0600`，支持旧版单隧道配置自动迁移）。
+  - 密码与私钥 Passphrase 在写入磁盘前基于本机设备指纹（`machineid` + SHA-256）派生密钥，自动通过 **AES-256-GCM**（`enc:v1:` 前缀）加密存储，内存中保留明文仅用于运行时连接，绝不回写污染。
+
+- **轻量原生桌面体验**
+  - `380 × 650` 计算器尺寸暗黑毛玻璃无边框窗口，前端基于原生 HTML5 + Tailwind CSS + Alpine.js 离线内嵌，零 Node 运行时依赖。
+  - **零额外流量延迟显示**：复用 KeepAlive 心跳计算最后一级跳板 RTT 毫秒数（`< 100ms` 翠绿 / `100~300ms` 琥珀黄 / `> 300ms` 玫瑰红），点击延迟徽章可立即重测。
+  - **跨平台系统托盘**：支持 Windows、macOS、Linux 三端最小化无感挂入系统托盘后台静默运行（Windows 支持左键单击托盘图标直接唤出窗口）。
+  - **自动检测与原地更新**：启动后静默检测 GitHub Releases 新版本（点击左上角版本号徽章可手动触发），Windows 与 Linux 支持弹窗一键下载进度展示、原地替换并自动重启。
+  - **中英双语界面**：右上角一键切换简体中文 / English，界面与系统托盘菜单实时同步并持久化至配置文件。
+
+---
+
+## 快速上手与典型场景
+
+### 1. 下载安装
+
+前往 [GitHub Releases](https://github.com/GitHub-hai/HopSock/releases/latest) 下载对应平台二进制产物：
+
+| 平台 | 产物文件名 | 说明 |
+| :--- | :--- | :--- |
+| Windows (x64) | `hopsock-windows-amd64.exe` | 免安装单文件直接运行，内置 WebView2 加载器 |
+| macOS (Universal) | `hopsock-macos-universal.zip` | 解压后运行 `HopSock.app` |
+| Linux (x64) | `hopsock-linux-amd64.tar.gz` | 解压后运行 `hopsock` |
+
+### 2. 配置多级跳板串联
+
+1. 在顶部选择或新建一个隧道标签，设置备注名（例如 `生产环境`）、本地监听端口（如 `10808`）与代理协议（推荐 `Mixed`）。
+2. 在 **SSH 跳板链** 中点击 **添加 SSH 跳板**，按穿透顺序依次填入每一跳的主机 IP、SSH 端口、用户名及密码或私钥路径（支持上下调整跳板顺序）。
+3. 点击 **启动代理隧道**，状态栏变为翠绿色并显示 `延迟 ms` 后，即可通过 `127.0.0.1:10808` 访问目标内网资源。
+
+### 3. 配合 Proxifier 按网段分流（典型场景）
+
+当需要同时连接多个彼此隔离的内网时，可在 HopSock 中建立多条隧道并配合 Proxifier 实现自动分流：
+
+1. 在 HopSock 中配置并同时启动多条隧道：
+   - 隧道 A（办公内网）：`127.0.0.1:10808`（`SOCKS5` 或 `Mixed`）
+   - 隧道 B（生产机房）：`127.0.0.1:10809`（`SOCKS5` 或 `Mixed`）
+2. 在 **Proxifier → Proxy Servers** 中分别添加上述两个本地 `SOCKS5` 代理端口。
+3. 在 **Proxifier → Proxification Rules** 中按目标网段配置分流规则：
+   - 目标 `10.10.*.*` → 走代理 `127.0.0.1:10808`
+   - 目标 `172.16.20.*` → 走代理 `127.0.0.1:10809`
+   - 其余流量保持 `Direct` 直连，互不干扰。
+
+---
 
 ## 目录结构
 
 ```text
-├── main.go                 # Wails 应用入口与 Version 注入
-├── app.go                  # 多隧道并发控制与前端绑定
-├── internal/config/        # 配置读写、旧版迁移与 AES-256-GCM 加解密
-├── internal/sshchain/      # 多级 SSH 链式拨号与心跳
-├── internal/proxy/         # Mixed / SOCKS5 / SOCKS4 / HTTP 代理引擎
-└── frontend/dist/          # 原生 HTML5 + Tailwind CSS + Alpine.js（离线内置）
+├── main.go                    # Wails 应用入口、生命周期钩子与 Version/RepoURL 注入
+├── app.go                     # 多隧道并发实例协调、PingTunnel 与前端绑定接口
+├── tray.go                    # 系统托盘菜单与显隐/退出生命周期控制
+├── tray_windows.go            # Windows 托盘图标嵌入与左键唤出实现
+├── tray_darwin.go             # macOS 托盘图标嵌入与菜单适配
+├── tray_linux.go              # Linux StatusNotifierItem 托盘适配
+├── update.go                  # GitHub Releases 检测、下载进度推送与原地自更新
+├── internal/
+│   ├── config/                # ~/.hopsock/hopsock.json 读写、旧版迁移与 AES-256-GCM 加密
+│   ├── sshchain/              # 多级 SSH 链式拨号、KeepAlive 心跳与 RTT 测量
+│   └── proxy/                 # Mixed / SOCKS5 / SOCKS4 / HTTP 本地代理引擎
+├── frontend/dist/             # 原生 HTML5 + Tailwind CSS v4 + Alpine.js v3（离线内置，含 i18n）
+└── .github/workflows/         # GitHub Actions 三端自动构建与 Release 发布流水线
 ```
 
-## 本地构建与测试
+---
+
+## 本地开发与构建
+
+### 环境依赖
+
+- **Go**：`1.27+`
+- **Wails CLI v2**：
+  ```bash
+  go install github.com/wailsapp/wails/v2/cmd/wails@latest
+  ```
+- **前端构建**：无需 Node.js / npm（前端静态资源与 Tailwind/Alpine 离线库已内置于 `frontend/dist/` 并通过 `//go:embed` 打包）。
+- **Linux 额外系统依赖**（Windows / macOS 无需）：
+  ```bash
+  sudo apt-get update
+  sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev libayatana-appindicator3-dev
+  ```
+
+### 测试与编译
 
 ```bash
-go test ./...
+# 静态检查与单元测试
+go vet ./...
+go test -v ./...
+
+# 本地编译（可自定义注入版本号）
 wails build -clean -ldflags "-s -w -X main.Version=dev"
 ```
 
-## 自动发版
+### 自动发版（GitHub Actions）
 
-推送 `v*` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）将触发 [GitHub Actions](.github/workflows/release.yml)，自动构建并发布 Windows、macOS (Universal) 与 Linux 三端产物。
+推送以 `v` 开头的版本标签（例如 `git tag v1.2.0 && git push origin v1.2.0`）将触发 [release.yml](.github/workflows/release.yml)，自动完成测试并构建发布 `windows/amd64`、`darwin/universal` 与 `linux/amd64` 三端产物。
+
+---
 
 ## 开源协议
 

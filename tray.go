@@ -9,30 +9,88 @@ import (
 	"hopsock/internal/config"
 )
 
-const trayTooltip = "HopSock - 多级 SSH 代理"
+func trayLocaleStrings(lang string) (tooltip, showTitle, showTip, discTitle, discTip, quitTitle, quitTip string) {
+	if config.NormalizeLanguage(lang) == config.LangEN {
+		return "HopSock - Multi-Hop SSH Proxy",
+			"Show Main Window",
+			"Show and restore the HopSock window",
+			"Disconnect All Tunnels",
+			"Safely disconnect all running SSH tunnels",
+			"Quit HopSock",
+			"Disconnect all tunnels and exit HopSock"
+	}
+	return "HopSock - 多级 SSH 代理",
+		"显示主窗口",
+		"显示并还原 HopSock 主窗口",
+		"断开全部隧道",
+		"一键安全断开当前所有运行中的 SSH 隧道",
+		"退出 HopSock",
+		"断开所有隧道并彻底退出 HopSock"
+}
+
+func (a *App) currentLanguage() string {
+	a.mu.Lock()
+	lang := a.cfg.Language
+	a.mu.Unlock()
+	return config.NormalizeLanguage(lang)
+}
 
 func (a *App) onTrayReady() {
-	systray.SetIcon(trayIcon)
-	systray.SetTooltip(trayTooltip)
+	tooltip, showTitle, showTip, discTitle, discTip, quitTitle, quitTip := trayLocaleStrings(a.currentLanguage())
 
-	mShow := systray.AddMenuItem("显示主窗口", "显示并还原 HopSock 主窗口")
+	systray.SetIcon(trayIcon)
+	systray.SetTooltip(tooltip)
+
+	mShow := systray.AddMenuItem(showTitle, showTip)
 	mShow.Click(func() {
 		a.ShowMainWindow()
 	})
 
-	mDisconnectAll := systray.AddMenuItem("断开全部隧道", "一键安全断开当前所有运行中的 SSH 隧道")
+	mDisconnectAll := systray.AddMenuItem(discTitle, discTip)
 	mDisconnectAll.Click(func() {
 		go a.DisconnectAll()
 	})
 
 	systray.AddSeparator()
 
-	mQuit := systray.AddMenuItem("退出 HopSock", "断开所有隧道并彻底退出 HopSock")
+	mQuit := systray.AddMenuItem(quitTitle, quitTip)
 	mQuit.Click(func() {
 		go a.QuitApp()
 	})
 
+	a.mu.Lock()
+	a.trayShowItem = mShow
+	a.trayDiscItem = mDisconnectAll
+	a.trayQuitItem = mQuit
+	a.mu.Unlock()
+
 	a.configureTrayPlatform()
+}
+
+func (a *App) updateTrayLanguage(lang string) {
+	if !a.trayStarted.Load() {
+		return
+	}
+	a.mu.Lock()
+	mShow := a.trayShowItem
+	mDisc := a.trayDiscItem
+	mQuit := a.trayQuitItem
+	a.mu.Unlock()
+
+	tooltip, showTitle, showTip, discTitle, discTip, quitTitle, quitTip := trayLocaleStrings(lang)
+	systray.SetTooltip(tooltip)
+	if mShow != nil {
+		mShow.SetTitle(showTitle)
+		mShow.SetTooltip(showTip)
+	}
+	if mDisc != nil {
+		mDisc.SetTitle(discTitle)
+		mDisc.SetTooltip(discTip)
+	}
+	if mQuit != nil {
+		mQuit.SetTitle(quitTitle)
+		mQuit.SetTooltip(quitTip)
+	}
 }
 
 func (a *App) onTrayExit() {

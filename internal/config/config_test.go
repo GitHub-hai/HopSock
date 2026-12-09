@@ -228,3 +228,36 @@ func TestTunnelValidateForConnect(t *testing.T) {
 		t.Fatalf("expected key path validation error, got: %v", err)
 	}
 }
+
+func TestLanguagePersistenceAndDefault(t *testing.T) {
+	origProvider := keyProvider
+	defer func() { keyProvider = origProvider }()
+	keyProvider = func() ([]byte, error) {
+		sum := sha256.Sum256([]byte("lang-test-device"))
+		return sum[:], nil
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".hopsock", "hopsock.json")
+
+	in := DefaultConfig()
+	in.Language = "en"
+	if err := SaveToFile(path, in); err != nil {
+		t.Fatalf("SaveToFile failed: %v", err)
+	}
+
+	loaded, _, err := LoadWithMigration(path, "")
+	if err != nil {
+		t.Fatalf("LoadWithMigration failed: %v", err)
+	}
+	if loaded.Language != LangEN {
+		t.Fatalf("expected Language=%q, got %q", LangEN, loaded.Language)
+	}
+
+	// 非法或空语言应自动回退为 zh
+	in.Language = "fr"
+	in.Normalize()
+	if in.Language != LangZH {
+		t.Fatalf("expected fallback Language=%q, got %q", LangZH, in.Language)
+	}
+}

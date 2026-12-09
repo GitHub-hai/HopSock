@@ -1,6 +1,170 @@
+const I18N = {
+  zh: {
+    checkUpdateTip: "点击检查更新",
+    openRepoTip: "访问 GitHub 仓库",
+    switchLangTip: "Switch to English",
+    minimiseToTrayTip: "最小化到系统托盘",
+    closeAppTip: "关闭应用",
+    allTunnelsMenuTip: "展开全部隧道下拉菜单",
+    newTunnelTip: "新建隧道标签",
+    allTunnelsCount: "全部隧道 ({count})",
+    runningCountBadge: "{count} 路运行中",
+    allIdle: "均未运行",
+    dragToSort: "按住拖拽排序",
+    untitled: "未命名",
+    defaultTunnel: "默认隧道",
+    tunnelIndex: "隧道 {index}",
+    copySuffix: " 副本",
+    remarkPlaceholder: "备注名（选填，同步显示在标签）",
+    duplicateTunnelTip: "复制当前配置为新标签",
+    copyBtn: "复制",
+    copiedBtn: "已复制",
+    deleteLockedTip: "运行中禁止删除标签",
+    deleteMinTip: "至少保留 1 个隧道标签",
+    deleteTabTip: "删除此标签",
+    listenAddr: "监听地址",
+    lanExposedTip: "当前对局域网开放 (0.0.0.0)，点击切回仅本机",
+    localOnlyTip: "当前仅本机访问 (127.0.0.1)，点击开放局域网",
+    localOnly: "仅本机",
+    portLabel: "端口",
+    proxyProtocol: "代理协议",
+    protoMixed: "Mixed (HTTP+SOCKS5混合)",
+    copyEndpointTip: "点击复制代理地址",
+    startTunnel: "启动代理隧道",
+    connectingCancel: "正在连接... 点击取消",
+    disconnect: "断开连接",
+    hopsRunning: "{count} 跳运行中",
+    sshHopChain: "SSH 跳板链",
+    hopLevel: "{count} 级",
+    lockedTip: "当前隧道运行中，配置已锁定",
+    autoSaveTip: "变更自动保存",
+    hostNotSet: "未填写主机地址",
+    moveUp: "上移",
+    moveDown: "下移",
+    deleteHop: "删除",
+    hostPlaceholder: "主机 IP / 域名",
+    usernamePlaceholder: "用户名 (root)",
+    authPassword: "密码",
+    authKey: "私钥",
+    passwordPlaceholder: "SSH 登录密码",
+    toggleSecretTip: "显示/隐藏密码",
+    keyPathPlaceholder: "私钥文件路径 (如 ~/.ssh/id_ed25519)",
+    chooseFile: "选择文件",
+    passphrasePlaceholder: "私钥 Passphrase（无密码保护可留空）",
+    togglePassphraseTip: "显示/隐藏 Passphrase",
+    addHop: "添加 SSH 跳板",
+    runningSummary: "运行中: {count} 路",
+    allStandby: "全部待机",
+    startAll: "全部启动",
+    stopAll: "全部断开",
+    logsTitle: "运行日志",
+    clearBtn: "清空",
+    noLogs: "暂无日志记录",
+    ready: "就绪",
+    defaultSummary: "就绪，配置跳板后点击启动代理隧道",
+    disconnectedSummary: "已断开连接",
+    pingTip: "点击立即测速",
+    toggleLogsTip: "展开或收起运行日志",
+    updateTitle: "发现新版本",
+    releaseNotesLabel: "更新说明",
+    noReleaseNotes: "暂无更新说明，可点击查看详情前往 GitHub Release 页面。",
+    laterBtn: "暂不更新",
+    detailsBtn: "查看详情",
+    updateNowBtn: "立即更新",
+    alreadyLatest: "当前已是最新版本",
+    checkFailed: "检查更新失败，请稍后重试",
+    stage_downloading: "正在下载...",
+    stage_extracting: "正在解压更新包...",
+    stage_installing: "正在替换程序...",
+    stage_restarting: "更新完成，正在重启...",
+    updateFailed: "更新失败",
+  },
+  en: {
+    checkUpdateTip: "Check for updates",
+    openRepoTip: "Open GitHub repository",
+    switchLangTip: "切换为简体中文",
+    minimiseToTrayTip: "Minimize to system tray",
+    closeAppTip: "Quit HopSock",
+    allTunnelsMenuTip: "All tunnels menu",
+    newTunnelTip: "New tunnel tab",
+    allTunnelsCount: "All Tunnels ({count})",
+    runningCountBadge: "{count} running",
+    allIdle: "All idle",
+    dragToSort: "Drag to reorder",
+    untitled: "Untitled",
+    defaultTunnel: "Default Tunnel",
+    tunnelIndex: "Tunnel {index}",
+    copySuffix: " Copy",
+    remarkPlaceholder: "Label (optional, synced to tab)",
+    duplicateTunnelTip: "Duplicate current tunnel",
+    copyBtn: "Copy",
+    copiedBtn: "Copied",
+    deleteLockedTip: "Stop tunnel before deleting",
+    deleteMinTip: "Keep at least 1 tunnel tab",
+    deleteTabTip: "Delete this tab",
+    listenAddr: "Listen Addr",
+    lanExposedTip: "LAN exposed (0.0.0.0), click for localhost only",
+    localOnlyTip: "Localhost only (127.0.0.1), click to expose LAN",
+    localOnly: "Local",
+    portLabel: "Port",
+    proxyProtocol: "Protocol",
+    protoMixed: "Mixed (HTTP+SOCKS5)",
+    copyEndpointTip: "Copy proxy address",
+    startTunnel: "Start Proxy Tunnel",
+    connectingCancel: "Connecting... Click to cancel",
+    disconnect: "Disconnect",
+    hopsRunning: "{count} hops active",
+    sshHopChain: "SSH Hop Chain",
+    hopLevel: "{count} hops",
+    lockedTip: "Running, config locked",
+    autoSaveTip: "Auto-saved",
+    hostNotSet: "Host not set",
+    moveUp: "Move up",
+    moveDown: "Move down",
+    deleteHop: "Delete",
+    hostPlaceholder: "Host IP / Domain",
+    usernamePlaceholder: "Username (root)",
+    authPassword: "Password",
+    authKey: "Key",
+    passwordPlaceholder: "SSH password",
+    toggleSecretTip: "Show/hide password",
+    keyPathPlaceholder: "Private key path (e.g. ~/.ssh/id_ed25519)",
+    chooseFile: "Browse",
+    passphrasePlaceholder: "Key Passphrase (optional)",
+    togglePassphraseTip: "Show/hide Passphrase",
+    addHop: "Add SSH Hop",
+    runningSummary: "Active: {count}",
+    allStandby: "All idle",
+    startAll: "Start All",
+    stopAll: "Stop All",
+    logsTitle: "Logs",
+    clearBtn: "Clear",
+    noLogs: "No logs yet",
+    ready: "Ready",
+    defaultSummary: "Ready. Configure hops and click Start",
+    disconnectedSummary: "Disconnected",
+    pingTip: "Click to ping now",
+    toggleLogsTip: "Toggle runtime logs",
+    updateTitle: "Update Available",
+    releaseNotesLabel: "Release Notes",
+    noReleaseNotes: "No release notes provided. Click Details to view on GitHub.",
+    laterBtn: "Later",
+    detailsBtn: "Details",
+    updateNowBtn: "Update Now",
+    alreadyLatest: "Already on the latest version",
+    checkFailed: "Update check failed, please retry later",
+    stage_downloading: "Downloading...",
+    stage_extracting: "Extracting...",
+    stage_installing: "Installing...",
+    stage_restarting: "Restarting...",
+    updateFailed: "Update failed",
+  },
+};
+
 document.addEventListener("alpine:init", () => {
   Alpine.data("hopSockApp", () => ({
     config: {
+      language: "zh",
       active_id: "tunnel-1",
       tunnels: [
         {
@@ -90,7 +254,9 @@ document.addEventListener("alpine:init", () => {
           if (typeof p.percent === "number") {
             this.updateProgress = p.percent;
           }
-          if (p.message) {
+          if (p.stage && this.t(`stage_${p.stage}`) !== `stage_${p.stage}`) {
+            this.updateStageText = this.t(`stage_${p.stage}`);
+          } else if (p.message) {
             this.updateStageText = p.message;
           }
         });
@@ -121,6 +287,7 @@ document.addEventListener("alpine:init", () => {
         if (cfg) {
           this.suppressAutoSave = true;
           this.config = this.normalizeClientConfig(cfg);
+          document.documentElement.lang = this.config.language === "en" ? "en" : "zh-CN";
           this.$nextTick(() => {
             this.suppressAutoSave = false;
             this.scrollActiveTabIntoView(this.config.active_id);
@@ -166,6 +333,7 @@ document.addEventListener("alpine:init", () => {
 
       const activeExists = tunnels.some((t) => t.id === cfg.active_id);
       return {
+        language: cfg.language === "en" ? "en" : "zh",
         active_id: activeExists ? cfg.active_id : tunnels[0].id,
         tunnels,
       };
@@ -187,7 +355,7 @@ document.addEventListener("alpine:init", () => {
     createEmptyTunnel(index, port, name) {
       return {
         id: `tunnel-${Date.now()}-${index}`,
-        name: name || `隧道 ${index}`,
+        name: name || this.t("tunnelIndex", { index }),
         listenAddr: "127.0.0.1",
         listenPort: port || 10808,
         protocol: "mixed",
@@ -213,7 +381,7 @@ document.addEventListener("alpine:init", () => {
         listenAddr: "",
         listenPort: 0,
         protocol: "mixed",
-        summary: "就绪，配置跳板后点击启动代理隧道",
+        summary: "",
         lastError: "",
         latencyMs: -1,
         logs: [],
@@ -330,14 +498,43 @@ document.addEventListener("alpine:init", () => {
       return "text-rose-400";
     },
 
+    get lang() {
+      return this.config.language === "en" ? "en" : "zh";
+    },
+
+    t(key, vars = {}) {
+      const dict = I18N[this.lang] || I18N.zh;
+      let text = dict[key] !== undefined ? dict[key] : (I18N.zh[key] !== undefined ? I18N.zh[key] : key);
+      for (const [k, v] of Object.entries(vars)) {
+        text = text.replaceAll(`{${k}}`, String(v));
+      }
+      return text;
+    },
+
+    async toggleLanguage() {
+      this.config.language = this.lang === "zh" ? "en" : "zh";
+      document.documentElement.lang = this.config.language === "en" ? "en" : "zh-CN";
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      await this.persistConfig();
+    },
+
     get statusBarText() {
       if (this.statusNotice) return this.statusNotice;
       const st = this.activeStatus;
       if (st.lastError) return st.lastError;
-      if (st.summary) return st.summary;
+      if (st.summary) {
+        if (this.lang === "en") {
+          if (st.summary === "就绪，配置跳板后点击启动代理隧道") return this.t("defaultSummary");
+          if (st.summary === "已断开连接") return this.t("disconnectedSummary");
+        }
+        return st.summary;
+      }
       if (st.logs && st.logs.length > 0) return st.logs[st.logs.length - 1].message;
       if (this.globalLogs.length > 0) return this.globalLogs[this.globalLogs.length - 1].message;
-      return "就绪";
+      return this.t("defaultSummary");
     },
 
     showStatusNotice(msg, duration = 3500) {
@@ -353,7 +550,7 @@ document.addEventListener("alpine:init", () => {
 
     tunnelTabLabel(t) {
       const port = t.listenPort || 10808;
-      const remark = (t.name || "").trim() || "未命名";
+      const remark = (t.name || "").trim() || this.t("untitled");
       return `${port} · ${remark}`;
     },
 
@@ -500,10 +697,10 @@ document.addEventListener("alpine:init", () => {
       this.tunnelMenuOpen = false;
       const src = this.activeTunnel;
       const nextPort = this.nextAvailablePort();
-      const baseName = (src.name || "").trim() || "隧道";
+      const baseName = (src.name || "").trim() || this.t("untitled");
       const cloned = {
         id: `tunnel-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        name: `${baseName} 副本`,
+        name: `${baseName}${this.t("copySuffix")}`,
         listenAddr: src.listenAddr,
         listenPort: nextPort,
         protocol: src.protocol,
@@ -548,6 +745,7 @@ document.addEventListener("alpine:init", () => {
 
     buildPayload() {
       return {
+        language: this.lang,
         active_id: this.config.active_id,
         tunnels: this.config.tunnels.map((t, tIdx) => ({
           id: t.id || `tunnel-${tIdx + 1}`,
@@ -756,11 +954,11 @@ document.addEventListener("alpine:init", () => {
           this.updateStageText = "";
           this.updateModalOpen = true;
         } else if (manual) {
-          this.showStatusNotice("当前已是最新版本");
+          this.showStatusNotice(this.t("alreadyLatest"));
         }
       } catch (err) {
         if (manual) {
-          this.showStatusNotice("检查更新失败，请稍后重试");
+          this.showStatusNotice(this.t("checkFailed"));
         }
       } finally {
         this.updateChecking = false;
@@ -788,14 +986,14 @@ document.addEventListener("alpine:init", () => {
       this.updateApplying = true;
       this.updateError = "";
       this.updateProgress = 0;
-      this.updateStageText = "正在下载...";
+      this.updateStageText = this.t("stage_downloading");
       try {
         await window.go.main.App.ApplyUpdate((this.updateInfo && this.updateInfo.download_url) || "");
         this.updateApplying = false;
         this.updateModalOpen = false;
       } catch (err) {
         this.updateApplying = false;
-        this.updateError = String(err || "更新失败");
+        this.updateError = String(err || this.t("updateFailed"));
       }
     },
 

@@ -28,6 +28,12 @@ const (
 	ProtoSOCKS4 ProtocolType = "socks4"
 )
 
+// 支持的界面语言标识。
+const (
+	LangZH = "zh"
+	LangEN = "en"
+)
+
 // HopConfig 描述单个 SSH 跳板节点配置。
 type HopConfig struct {
 	ID         string   `json:"id"`
@@ -52,6 +58,7 @@ type TunnelConfig struct {
 
 // AppConfig 描述 HopSock 全局多隧道配置。
 type AppConfig struct {
+	Language string         `json:"language,omitempty"`
 	ActiveID string         `json:"active_id"`
 	Tunnels  []TunnelConfig `json:"tunnels"`
 }
@@ -83,6 +90,7 @@ var saveMu sync.Mutex
 // Clone 返回 AppConfig 的完整深拷贝，确保加密序列化过程不污染内存明文副本。
 func (c AppConfig) Clone() AppConfig {
 	out := AppConfig{
+		Language: c.Language,
 		ActiveID: c.ActiveID,
 		Tunnels:  make([]TunnelConfig, len(c.Tunnels)),
 	}
@@ -159,6 +167,7 @@ func DefaultTunnel(index, port int) TunnelConfig {
 func DefaultConfig() AppConfig {
 	t := DefaultTunnel(1, 10808)
 	return AppConfig{
+		Language: LangZH,
 		ActiveID: t.ID,
 		Tunnels:  []TunnelConfig{t},
 	}
@@ -225,12 +234,23 @@ func (t *TunnelConfig) Normalize(fallbackIdx int) {
 	}
 }
 
+// NormalizeLanguage 规范化界面语言代码，仅保留 "en"，其余均回退为 "zh"。
+func NormalizeLanguage(lang string) string {
+	if strings.EqualFold(strings.TrimSpace(lang), LangEN) {
+		return LangEN
+	}
+	return LangZH
+}
+
 // Normalize 对全局多隧道配置进行规范化、ID 去重及 ActiveID 兜底。
 func (c *AppConfig) Normalize() {
+	lang := NormalizeLanguage(c.Language)
 	if len(c.Tunnels) == 0 {
 		*c = DefaultConfig()
+		c.Language = lang
 		return
 	}
+	c.Language = lang
 
 	seenIDs := make(map[string]struct{}, len(c.Tunnels))
 	for i := range c.Tunnels {
