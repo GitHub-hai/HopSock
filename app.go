@@ -185,6 +185,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 
 	a.emitGlobalStatus()
+	a.SetWindowTheme(cfg.Theme)
 	a.startTray()
 }
 
@@ -250,6 +251,23 @@ func (a *App) GetVersion() string {
 // GetRepoURL 返回项目 GitHub 仓库地址。
 func (a *App) GetRepoURL() string {
 	return RepoURL
+}
+
+// SetWindowTheme 根据前端主题同步原生窗口标题栏/边框与背景色。
+func (a *App) SetWindowTheme(theme string) {
+	if a.ctx == nil {
+		return
+	}
+	switch config.NormalizeTheme(theme) {
+	case config.ThemeLight:
+		runtime.WindowSetLightTheme(a.ctx)
+		runtime.WindowSetBackgroundColour(a.ctx, 248, 250, 252, 255)
+	case config.ThemeDark:
+		runtime.WindowSetDarkTheme(a.ctx)
+		runtime.WindowSetBackgroundColour(a.ctx, 9, 13, 22, 255)
+	default:
+		runtime.WindowSetSystemDefaultTheme(a.ctx)
+	}
 }
 
 // GetConfig 返回当前持久化的多隧道配置。

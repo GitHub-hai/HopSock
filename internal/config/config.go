@@ -34,6 +34,12 @@ const (
 	LangEN = "en"
 )
 
+// 支持的主题模式（空字符串表示跟随系统）。
+const (
+	ThemeLight = "light"
+	ThemeDark  = "dark"
+)
+
 // HopConfig 描述单个 SSH 跳板节点配置。
 type HopConfig struct {
 	ID         string   `json:"id"`
@@ -59,6 +65,7 @@ type TunnelConfig struct {
 // AppConfig 描述 HopSock 全局多隧道配置。
 type AppConfig struct {
 	Language string         `json:"language,omitempty"`
+	Theme    string         `json:"theme"`
 	ActiveID string         `json:"active_id"`
 	Tunnels  []TunnelConfig `json:"tunnels"`
 }
@@ -91,6 +98,7 @@ var saveMu sync.Mutex
 func (c AppConfig) Clone() AppConfig {
 	out := AppConfig{
 		Language: c.Language,
+		Theme:    c.Theme,
 		ActiveID: c.ActiveID,
 		Tunnels:  make([]TunnelConfig, len(c.Tunnels)),
 	}
@@ -242,15 +250,30 @@ func NormalizeLanguage(lang string) string {
 	return LangZH
 }
 
+// NormalizeTheme 规范化主题模式，仅保留 "light" 或 "dark"，其余（含 "system" 与空值）一律返回 "" 表示跟随系统。
+func NormalizeTheme(theme string) string {
+	switch strings.ToLower(strings.TrimSpace(theme)) {
+	case ThemeLight:
+		return ThemeLight
+	case ThemeDark:
+		return ThemeDark
+	default:
+		return ""
+	}
+}
+
 // Normalize 对全局多隧道配置进行规范化、ID 去重及 ActiveID 兜底。
 func (c *AppConfig) Normalize() {
 	lang := NormalizeLanguage(c.Language)
+	theme := NormalizeTheme(c.Theme)
 	if len(c.Tunnels) == 0 {
 		*c = DefaultConfig()
 		c.Language = lang
+		c.Theme = theme
 		return
 	}
 	c.Language = lang
+	c.Theme = theme
 
 	seenIDs := make(map[string]struct{}, len(c.Tunnels))
 	for i := range c.Tunnels {

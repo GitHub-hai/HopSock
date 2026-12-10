@@ -1,9 +1,35 @@
 :root {
+  color-scheme: light;
+  --bg-oled: #f8fafc;
+  --text-primary: #1e293b;
+  --glass-bg: rgba(255, 255, 255, 0.95);
+  --glass-border: rgba(226, 232, 240, 0.9);
+  --glass-border-hover: rgba(148, 163, 184, 0.65);
+  --glass-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 12px -4px rgba(15, 23, 42, 0.05);
+  --input-bg: rgba(241, 245, 249, 0.85);
+  --input-bg-focus: #ffffff;
+  --input-border: rgba(203, 213, 225, 0.85);
+  --input-text: #1e293b;
+  --input-placeholder: #94a3b8;
+  --scroll-thumb: rgba(148, 163, 184, 0.45);
+  --scroll-thumb-hover: rgba(100, 116, 139, 0.65);
+}
+
+html.dark {
   color-scheme: dark;
   --bg-oled: #090d16;
+  --text-primary: #f8fafc;
   --glass-bg: rgba(15, 23, 42, 0.72);
   --glass-border: rgba(255, 255, 255, 0.08);
   --glass-border-hover: rgba(255, 255, 255, 0.16);
+  --glass-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --input-bg: rgba(9, 13, 22, 0.78);
+  --input-bg-focus: rgba(9, 13, 22, 0.95);
+  --input-border: rgba(148, 163, 184, 0.16);
+  --input-text: #f8fafc;
+  --input-placeholder: #64748b;
+  --scroll-thumb: rgba(148, 163, 184, 0.22);
+  --scroll-thumb-hover: rgba(148, 163, 184, 0.4);
 }
 
 * {
@@ -17,10 +43,11 @@ body {
   padding: 0;
   height: 100%;
   background-color: var(--bg-oled);
-  color: #f8fafc;
+  color: var(--text-primary);
   font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
   user-select: none;
   overflow: hidden;
+  transition: background-color 200ms ease, color 200ms ease;
 }
 
 .font-mono-code {
@@ -42,7 +69,7 @@ body {
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--glass-border);
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  box-shadow: var(--glass-shadow);
   transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
 }
 
@@ -52,21 +79,21 @@ body {
 
 /* 统一输入框 */
 .hop-input {
-  background: rgba(9, 13, 22, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  color: #f8fafc;
-  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  color: var(--input-text);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease, color 150ms ease;
 }
 
 .hop-input::placeholder {
-  color: #64748b;
+  color: var(--input-placeholder);
 }
 
 .hop-input:focus {
   outline: none;
-  border-color: rgba(99, 102, 241, 0.75);
+  border-color: rgb(99, 102, 241);
   box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
-  background: rgba(9, 13, 22, 0.95);
+  background: var(--input-bg-focus);
 }
 
 .hop-input:disabled {
@@ -84,12 +111,12 @@ body {
 }
 
 .custom-scroll::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: var(--scroll-thumb);
   border-radius: 9999px;
 }
 
 .custom-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.4);
+  background: var(--scroll-thumb-hover);
 }
 
 /* 隐藏横向标签栏滚动条 */

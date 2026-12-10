@@ -3,6 +3,17 @@ const I18N = {
     checkUpdateTip: "点击检查更新",
     openRepoTip: "访问 GitHub 仓库",
     switchLangTip: "Switch to English",
+    settingsTip: "设置",
+    settingsLangLabel: "界面语言",
+    settingsThemeLabel: "外观主题",
+    themeAuto: "自动",
+    themeAutoTip: "自动（跟随系统）",
+    themeLight: "浅色",
+    themeDark: "深色",
+    langZhLabel: "简体中文",
+    langEnLabel: "English",
+    switchToLightTip: "切换为浅色主题",
+    switchToDarkTip: "切换为深色主题",
     minimiseToTrayTip: "最小化到系统托盘",
     closeAppTip: "关闭应用",
     allTunnelsMenuTip: "展开全部隧道下拉菜单",
@@ -83,6 +94,17 @@ const I18N = {
     checkUpdateTip: "Check for updates",
     openRepoTip: "Open GitHub repository",
     switchLangTip: "切换为简体中文",
+    settingsTip: "Settings",
+    settingsLangLabel: "Language",
+    settingsThemeLabel: "Theme",
+    themeAuto: "Auto",
+    themeAutoTip: "Auto (Follow System)",
+    themeLight: "Light",
+    themeDark: "Dark",
+    langZhLabel: "简体中文",
+    langEnLabel: "English",
+    switchToLightTip: "Switch to Light Mode",
+    switchToDarkTip: "Switch to Dark Mode",
     minimiseToTrayTip: "Minimize to system tray",
     closeAppTip: "Quit HopSock",
     allTunnelsMenuTip: "All tunnels menu",
@@ -165,6 +187,7 @@ document.addEventListener("alpine:init", () => {
   Alpine.data("hopSockApp", () => ({
     config: {
       language: "zh",
+      theme: "",
       active_id: "tunnel-1",
       tunnels: [
         {
@@ -196,6 +219,7 @@ document.addEventListener("alpine:init", () => {
     globalLogs: [],
     logsExpanded: false,
     tunnelMenuOpen: false,
+    settingsOpen: false,
     dragIndex: null,
     dragOverIndex: null,
     dragOverPos: null,
@@ -221,8 +245,10 @@ document.addEventListener("alpine:init", () => {
     },
     statusNotice: "",
     statusNoticeTimer: null,
+    systemPrefersDark: window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)").matches : true,
 
     async init() {
+      this.bindSystemThemeListener();
       await this.loadInitialData();
       this.bindTrayMinimizeListeners();
 
@@ -288,10 +314,13 @@ document.addEventListener("alpine:init", () => {
           this.suppressAutoSave = true;
           this.config = this.normalizeClientConfig(cfg);
           document.documentElement.lang = this.config.language === "en" ? "en" : "zh-CN";
+          this.applyTheme(true);
           this.$nextTick(() => {
             this.suppressAutoSave = false;
             this.scrollActiveTabIntoView(this.config.active_id);
           });
+        } else {
+          this.applyTheme(false);
         }
         if (gs) {
           this.applyGlobalStatus(gs);
@@ -332,8 +361,11 @@ document.addEventListener("alpine:init", () => {
       });
 
       const activeExists = tunnels.some((t) => t.id === cfg.active_id);
+      const rawTheme = typeof cfg.theme === "string" ? cfg.theme.trim().toLowerCase() : "";
+      const theme = rawTheme === "light" || rawTheme === "dark" ? rawTheme : "";
       return {
         language: cfg.language === "en" ? "en" : "zh",
+        theme,
         active_id: activeExists ? cfg.active_id : tunnels[0].id,
         tunnels,
       };
@@ -447,25 +479,36 @@ document.addEventListener("alpine:init", () => {
       const id = typeof tunnel === "string" ? tunnel : (tunnel && tunnel.id) || "";
       const st = id ? this.tunnelStatuses[id] : null;
       const state = st ? st.state || "disconnected" : "disconnected";
+      const dark = this.isDark;
 
       if (state === "connecting") {
-        return "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)] animate-pulse";
+        return dark
+          ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)] animate-pulse"
+          : "bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.55)] animate-pulse";
       }
       if (state === "error") {
-        return "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)] animate-pulse";
+        return dark
+          ? "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)] animate-pulse"
+          : "bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.55)] animate-pulse";
       }
       if (state !== "connected") {
-        return "bg-slate-500";
+        return dark ? "bg-slate-500" : "bg-slate-400";
       }
 
       const ms = st ? st.latencyMs : -1;
       if (typeof ms !== "number" || ms < 0 || ms < 100) {
-        return "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)] animate-pulse";
+        return dark
+          ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)] animate-pulse"
+          : "bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.55)] animate-pulse";
       }
       if (ms <= 300) {
-        return "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)] animate-pulse";
+        return dark
+          ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)] animate-pulse"
+          : "bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.55)] animate-pulse";
       }
-      return "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)] animate-pulse";
+      return dark
+        ? "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)] animate-pulse"
+        : "bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.55)] animate-pulse";
     },
 
     isTunnelBusy(id) {
@@ -512,15 +555,78 @@ document.addEventListener("alpine:init", () => {
     get latencyBadgeClass() {
       const ms = this.activeStatus.latencyMs;
       if (typeof ms !== "number" || ms < 0) {
-        return "text-slate-400";
+        return "text-slate-500 dark:text-slate-400";
       }
       if (ms < 100) {
-        return "text-emerald-400";
+        return "text-emerald-600 dark:text-emerald-400";
       }
       if (ms <= 300) {
-        return "text-amber-400";
+        return "text-amber-600 dark:text-amber-400";
       }
-      return "text-rose-400";
+      return "text-rose-600 dark:text-rose-400";
+    },
+
+    get resolvedTheme() {
+      if (this.config.theme === "light" || this.config.theme === "dark") {
+        return this.config.theme;
+      }
+      return this.systemPrefersDark ? "dark" : "light";
+    },
+
+    get isDark() {
+      return this.resolvedTheme === "dark";
+    },
+
+    bindSystemThemeListener() {
+      if (!window.matchMedia) return;
+      const mq = window.matchMedia("(prefers-color-scheme: dark)");
+      this.systemPrefersDark = mq.matches;
+      const onChange = (e) => {
+        this.systemPrefersDark = e.matches;
+        if (!this.config.theme) {
+          this.applyTheme(true);
+        }
+      };
+      if (mq.addEventListener) {
+        mq.addEventListener("change", onChange);
+      } else if (mq.addListener) {
+        mq.addListener(onChange);
+      }
+    },
+
+    applyTheme(syncWindow = true) {
+      const dark = this.isDark;
+      document.documentElement.classList.toggle("dark", dark);
+      document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      if (syncWindow && window.go && window.go.main && window.go.main.App && window.go.main.App.SetWindowTheme) {
+        window.go.main.App.SetWindowTheme(this.resolvedTheme);
+      }
+    },
+
+    toggleSettingsMenu() {
+      this.settingsOpen = !this.settingsOpen;
+      if (this.settingsOpen) {
+        this.tunnelMenuOpen = false;
+      }
+    },
+
+    setTheme(mode) {
+      const next = mode === "light" || mode === "dark" ? mode : "";
+      if (this.config.theme === next) return;
+      this.config.theme = next;
+      this.applyTheme(true);
+      this.scheduleSave();
+    },
+
+    async toggleTheme() {
+      const next = this.isDark ? "light" : "dark";
+      this.config.theme = next;
+      this.applyTheme(true);
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      await this.persistConfig();
     },
 
     get lang() {
@@ -534,6 +640,14 @@ document.addEventListener("alpine:init", () => {
         text = text.replaceAll(`{${k}}`, String(v));
       }
       return text;
+    },
+
+    setLanguage(lang) {
+      const next = lang === "en" ? "en" : "zh";
+      if (this.lang === next) return;
+      this.config.language = next;
+      document.documentElement.lang = next === "en" ? "en" : "zh-CN";
+      this.scheduleSave();
     },
 
     async toggleLanguage() {
@@ -771,6 +885,7 @@ document.addEventListener("alpine:init", () => {
     buildPayload() {
       return {
         language: this.lang,
+        theme: this.config.theme === "light" || this.config.theme === "dark" ? this.config.theme : "",
         active_id: this.config.active_id,
         tunnels: this.config.tunnels.map((t, tIdx) => ({
           id: t.id || `tunnel-${tIdx + 1}`,

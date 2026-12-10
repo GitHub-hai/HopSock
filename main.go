@@ -40,16 +40,19 @@ func main() {
 			app,
 		},
 		Windows: &windows.Options{
-			Theme: windows.Dark,
+			Theme: windows.SystemDefault,
 			CustomTheme: &windows.ThemeSettings{
-				DarkModeTitleBar:  windows.RGB(9, 13, 22),
-				DarkModeTitleText: windows.RGB(248, 250, 252),
-				DarkModeBorder:    windows.RGB(30, 41, 59),
+				DarkModeTitleBar:   windows.RGB(9, 13, 22),
+				DarkModeTitleText:  windows.RGB(248, 250, 252),
+				DarkModeBorder:     windows.RGB(30, 41, 59),
+				LightModeTitleBar:  windows.RGB(248, 250, 252),
+				LightModeTitleText: windows.RGB(30, 41, 59),
+				LightModeBorder:    windows.RGB(203, 213, 225),
 			},
 		},
 		Mac: &mac.Options{
 			TitleBar:   mac.TitleBarHiddenInset(),
-			Appearance: mac.NSAppearanceNameDarkAqua,
+			Appearance: mac.DefaultAppearance,
 		},
 	})
 	if err != nil {

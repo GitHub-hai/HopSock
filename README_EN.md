@@ -32,11 +32,11 @@ A lightweight desktop multi-hop SSH proxy tool built with **Go + Wails v2**, pur
   - Passwords and private key passphrases are encrypted at rest with **AES-256-GCM** (`enc:v1:` prefix) using a key derived from the local machine fingerprint (`machineid` + SHA-256), without mutating in-memory plaintext copies.
 
 - **Lightweight Native Desktop Experience**
-  - Compact `380 × 650` dark glassmorphic frameless window powered by offline-bundled HTML5 + Tailwind CSS + Alpine.js with zero Node.js runtime dependency.
-  - **Zero-Overhead RTT Latency Badge**: Reuses the existing KeepAlive heartbeat to measure last-hop RTT (`< 100ms` emerald / `100–300ms` amber / `> 300ms` rose); click the badge to ping immediately.
+  - Compact `380 × 650` dual-theme glassmorphic frameless window powered by offline-bundled HTML5 + Tailwind CSS + Alpine.js with zero Node.js runtime dependency.
+  - **Synced RTT Latency & Status Indicators**: Reuses KeepAlive heartbeats to measure last-hop RTT (`< 100ms` emerald / `100–300ms` amber / `> 300ms` rose pulsing dots), syncing tab indicators, dropdown dots, and the bottom-left status dot in real time; click the badge to ping immediately.
   - **Cross-Platform System Tray**: Minimizes cleanly to the system tray on Windows, macOS, and Linux while keeping tunnels running silently in the background (Windows supports left-click tray restore).
   - **Auto-Update Check & In-Place Updater**: Silently checks GitHub Releases on startup (or click the top-left version badge anytime); Windows and Linux support one-click download with live progress, in-place binary replacement, and automatic restart.
-  - **Bilingual UI (ZH / EN)**: One-click top-right toggle switches both the UI and system tray menu immediately and persists the preference.
+  - **Unified Settings Menu (Bilingual & Dual Themes)**: Click the top-right gear icon to switch between **简体中文 / English** (synced with the tray menu) and **Auto (Follow System) / Light / Dark** themes with instant persistence.
 
 ---
 

@@ -261,3 +261,39 @@ func TestLanguagePersistenceAndDefault(t *testing.T) {
 		t.Fatalf("expected fallback Language=%q, got %q", LangZH, in.Language)
 	}
 }
+
+func TestThemePersistenceAndDefault(t *testing.T) {
+	origProvider := keyProvider
+	defer func() { keyProvider = origProvider }()
+	keyProvider = func() ([]byte, error) {
+		sum := sha256.Sum256([]byte("theme-test-device"))
+		return sum[:], nil
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".hopsock", "hopsock.json")
+
+	def := DefaultConfig()
+	if def.Theme != "" {
+		t.Fatalf("expected default Theme empty, got %q", def.Theme)
+	}
+
+	def.Theme = ThemeLight
+	if err := SaveToFile(path, def); err != nil {
+		t.Fatalf("SaveToFile failed: %v", err)
+	}
+
+	loaded, _, err := LoadWithMigration(path, "")
+	if err != nil {
+		t.Fatalf("LoadWithMigration failed: %v", err)
+	}
+	if loaded.Theme != ThemeLight {
+		t.Fatalf("expected Theme=%q, got %q", ThemeLight, loaded.Theme)
+	}
+
+	loaded.Theme = "system"
+	loaded.Normalize()
+	if loaded.Theme != "" {
+		t.Fatalf("expected system/unknown theme normalized to empty, got %q", loaded.Theme)
+	}
+}
