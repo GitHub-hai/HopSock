@@ -443,6 +443,31 @@ document.addEventListener("alpine:init", () => {
       return st ? st.state || "disconnected" : "disconnected";
     },
 
+    getStatusDotClass(tunnel) {
+      const id = typeof tunnel === "string" ? tunnel : (tunnel && tunnel.id) || "";
+      const st = id ? this.tunnelStatuses[id] : null;
+      const state = st ? st.state || "disconnected" : "disconnected";
+
+      if (state === "connecting") {
+        return "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)] animate-pulse";
+      }
+      if (state === "error") {
+        return "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)] animate-pulse";
+      }
+      if (state !== "connected") {
+        return "bg-slate-500";
+      }
+
+      const ms = st ? st.latencyMs : -1;
+      if (typeof ms !== "number" || ms < 0 || ms < 100) {
+        return "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)] animate-pulse";
+      }
+      if (ms <= 300) {
+        return "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)] animate-pulse";
+      }
+      return "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)] animate-pulse";
+    },
+
     isTunnelBusy(id) {
       const s = this.getTunnelState(id);
       return s === "connecting" || s === "connected";

@@ -120,13 +120,8 @@
               : 'bg-white/[0.03] text-slate-400 hover:bg-white/[0.07] hover:text-slate-200'"
           >
             <span
-              class="h-1.5 w-1.5 shrink-0 rounded-full"
-              :class="{
-                'bg-emerald-400 emerald-pulse': getTunnelState(tun.id) === 'connected',
-                'bg-amber-400 amber-pulse': getTunnelState(tun.id) === 'connecting',
-                'bg-rose-400': getTunnelState(tun.id) === 'error',
-                'bg-slate-500': getTunnelState(tun.id) === 'disconnected'
-              }"
+              class="h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-300"
+              :class="getStatusDotClass(tun)"
             ></span>
             <span class="font-mono-code max-w-[116px] truncate" x-text="tunnelTabLabel(tun)"></span>
           </button>
@@ -228,13 +223,8 @@
                 </span>
 
                 <span
-                  class="h-2 w-2 shrink-0 rounded-full"
-                  :class="{
-                    'bg-emerald-400 emerald-pulse': getTunnelState(tun.id) === 'connected',
-                    'bg-amber-400 amber-pulse': getTunnelState(tun.id) === 'connecting',
-                    'bg-rose-400': getTunnelState(tun.id) === 'error',
-                    'bg-slate-500': getTunnelState(tun.id) === 'disconnected'
-                  }"
+                  class="h-2 w-2 shrink-0 rounded-full transition-colors duration-300"
+                  :class="getStatusDotClass(tun)"
                 ></span>
                 <span class="font-mono-code shrink-0 text-[11px] font-semibold text-indigo-300" x-text="tun.listenPort || 10808"></span>
                 <span class="truncate text-[11px] text-slate-200" x-text="(tun.name || '').trim() || t('untitled')"></span>
@@ -704,13 +694,8 @@
           class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400 rounded"
         >
           <span
-            class="h-2 w-2 shrink-0 rounded-full"
-            :class="{
-              'bg-emerald-400 emerald-pulse': isConnected,
-              'bg-amber-400 amber-pulse': isConnecting,
-              'bg-rose-400': isError,
-              'bg-slate-500': !isConnected && !isConnecting && !isError
-            }"
+            class="h-2 w-2 shrink-0 rounded-full transition-colors duration-300"
+            :class="getStatusDotClass(activeTunnel)"
           ></span>
           <span
             class="truncate text-[11px]"
