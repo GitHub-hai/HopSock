@@ -145,6 +145,16 @@ const I18N = {
     importSuccess: "隧道已导入",
     importSuccessClearPwd: "隧道已导入（出于安全已清空密码，请补充后启动）",
     importFailed: "导入失败",
+    bindFailedTitle: "端口监听失败",
+    bindPartialTitle: "部分地址监听成功",
+    bindSucceededSection: "已正常监听",
+    bindFailedSection: "监听报错",
+    bindPartialHint: "已成功监听的网口代理正常运行中，关闭此提示不影响当前隧道。",
+    bindFailedHint: "请检查端口占用情况或更换本地监听端口后重试。",
+    bindCloseBtn: "知道了",
+    bindReason_in_use: "端口已被占用",
+    bindReason_permission: "权限不足（请尝试高位端口或管理员权限）",
+    bindReason_unavailable: "网卡地址不可用",
   },
   en: {
     checkUpdateTip: "Check for updates",
@@ -292,6 +302,16 @@ const I18N = {
     importSuccess: "Tunnel imported",
     importSuccessClearPwd: "Tunnel imported (passwords cleared for security, please refill)",
     importFailed: "Import failed",
+    bindFailedTitle: "Port Binding Failed",
+    bindPartialTitle: "Partial Port Binding",
+    bindSucceededSection: "Listening",
+    bindFailedSection: "Bind Errors",
+    bindPartialHint: "Successfully bound interfaces are running normally. Closing this dialog will not affect the tunnel.",
+    bindFailedHint: "Please check port usage or change the local listen port and retry.",
+    bindCloseBtn: "Got it",
+    bindReason_in_use: "Port already in use",
+    bindReason_permission: "Permission denied (try a higher port or admin privileges)",
+    bindReason_unavailable: "Interface address unavailable",
   },
 };
 
@@ -367,6 +387,8 @@ document.addEventListener("alpine:init", () => {
     statusNotice: "",
     statusNoticeTimer: null,
     closeConfirmModalOpen: false,
+    bindReportModal: null,
+    bindReportQueue: [],
     isMaximized: false,
     windowResizeTimer: null,
     windowStateSyncTimer: null,
@@ -388,6 +410,9 @@ document.addEventListener("alpine:init", () => {
         });
         window.runtime.EventsOn("app:confirm-close", () => {
           this.openCloseConfirmModal();
+        });
+        window.runtime.EventsOn("tunnel:bind-report", (report) => {
+          this.enqueueBindReport(report);
         });
         window.runtime.EventsOn("tunnel:status", (snap) => {
           if (snap && snap.id) {
@@ -1839,6 +1864,46 @@ document.addEventListener("alpine:init", () => {
         this.updateApplying = false;
         this.updateError = String(err || this.t("updateFailed"));
       }
+    },
+
+    enqueueBindReport(report) {
+      if (!report || (report.status !== "failed" && report.status !== "partial")) {
+        return;
+      }
+      const normalized = {
+        tunnel_id: report.tunnel_id || "",
+        tunnel_name: report.tunnel_name || report.tunnel_id || "",
+        listen_addr: report.listen_addr || "127.0.0.1",
+        listen_port: Number(report.listen_port) || 10808,
+        status: report.status,
+        succeeded: Array.isArray(report.succeeded) ? report.succeeded : [],
+        failed: Array.isArray(report.failed) ? report.failed : [],
+      };
+      if (!this.bindReportModal) {
+        this.bindReportModal = normalized;
+      } else {
+        this.bindReportQueue.push(normalized);
+      }
+    },
+
+    closeBindReportModal() {
+      if (this.bindReportQueue.length > 0) {
+        this.bindReportModal = this.bindReportQueue.shift();
+      } else {
+        this.bindReportModal = null;
+      }
+    },
+
+    formatBindReason(item) {
+      if (!item) return "";
+      if (item.reason_code && item.reason_code !== "other") {
+        const key = `bindReason_${item.reason_code}`;
+        const translated = this.t(key);
+        if (translated !== key) {
+          return translated;
+        }
+      }
+      return item.reason || "";
     },
 
     openCloseConfirmModal() {

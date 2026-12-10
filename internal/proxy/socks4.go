@@ -60,7 +60,7 @@ func handleSOCKS4(ctx context.Context, conn *peekConn, dial DialFunc, onLog LogF
 	if err != nil {
 		_, _ = conn.Write([]byte{0x00, socks4Rejected, 0, 0, 0, 0, 0, 0})
 		if onLog != nil {
-			onLog("warn", "SOCKS4 拨号失败 ("+target+"): "+err.Error())
+			onLog("warn", "SOCKS4 dial failed ("+target+"): "+err.Error())
 		}
 		return
 	}

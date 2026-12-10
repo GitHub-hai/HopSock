@@ -236,16 +236,19 @@ func (a *App) CheckUpdate() (*UpdateInfo, error) {
 	client := newUpdateHTTPClient(5 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
+		a.appendGlobalLog("warn", "Update check failed: "+err.Error())
 		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		a.appendGlobalLog("warn", fmt.Sprintf("Update check failed: GitHub API returned HTTP %d", resp.StatusCode))
 		return nil, fmt.Errorf("GitHub API 返回异常状态码: %d", resp.StatusCode)
 	}
 
 	var rel githubRelease
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2*1024*1024)).Decode(&rel); err != nil {
+		a.appendGlobalLog("warn", "Update check failed: invalid release response: "+err.Error())
 		return nil, fmt.Errorf("解析 GitHub Release 响应失败: %w", err)
 	}
 
@@ -258,10 +261,16 @@ func (a *App) CheckUpdate() (*UpdateInfo, error) {
 	a.latestReleaseURL = htmlURL
 	a.mu.Unlock()
 
+	latestTag := strings.TrimSpace(rel.TagName)
+	hasUpdate := isNewerVersion(Version, rel.TagName)
+	if hasUpdate {
+		a.appendGlobalLog("info", fmt.Sprintf("Update available: %s -> %s", Version, latestTag))
+	}
+
 	return &UpdateInfo{
-		HasUpdate:      isNewerVersion(Version, rel.TagName),
+		HasUpdate:      hasUpdate,
 		CurrentVersion: Version,
-		LatestVersion:  strings.TrimSpace(rel.TagName),
+		LatestVersion:  latestTag,
 		ReleaseNotes:   rel.Body,
 		HTMLURL:        htmlURL,
 		DownloadURL:    matchReleaseAsset(rel.Assets, goruntime.GOOS),

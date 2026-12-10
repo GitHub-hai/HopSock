@@ -74,7 +74,7 @@ type Chain struct {
 // Connect 按配置顺序逐级建立 SSH 跳板链路。任一跳失败时自动逆序关闭已建立连接。
 func Connect(ctx context.Context, hops []config.HopConfig, opts Options) (*Chain, error) {
 	if len(hops) == 0 {
-		return nil, errors.New("至少需要 1 个 SSH 跳板节点")
+		return nil, errors.New("at least 1 SSH hop is required")
 	}
 	opts = opts.withDefaults()
 
@@ -94,13 +94,13 @@ func Connect(ctx context.Context, hops []config.HopConfig, opts Options) (*Chain
 	for i, hop := range hops {
 		hopIdx := i + 1
 		addr := net.JoinHostPort(strings.TrimSpace(hop.Host), strconv.Itoa(hop.Port))
-		logf("info", "[#%d] 正在连接 %s@%s...", hopIdx, hop.Username, addr)
+		logf("info", "Hop #%d dialing %s@%s...", hopIdx, hop.Username, addr)
 
 		authMethods, err := buildAuthMethods(hop)
 		if err != nil {
 			cleanupEstablished()
 			cancel()
-			return nil, fmt.Errorf("第 #%d 跳认证配置错误: %w", hopIdx, err)
+			return nil, fmt.Errorf("hop #%d auth config error: %w", hopIdx, err)
 		}
 
 		sshCfg := &ssh.ClientConfig{
@@ -122,7 +122,7 @@ func Connect(ctx context.Context, hops []config.HopConfig, opts Options) (*Chain
 			dialCancel()
 			cleanupEstablished()
 			cancel()
-			return nil, fmt.Errorf("第 #%d 跳 (%s) TCP 拨号失败: %w", hopIdx, addr, err)
+			return nil, fmt.Errorf("hop #%d (%s) TCP dial failed: %w", hopIdx, addr, err)
 		}
 
 		client, chans, reqs, err := handshakeSSH(dialCtx, rawConn, addr, sshCfg, opts.DialTimeout)
@@ -131,7 +131,7 @@ func Connect(ctx context.Context, hops []config.HopConfig, opts Options) (*Chain
 			_ = rawConn.Close()
 			cleanupEstablished()
 			cancel()
-			return nil, fmt.Errorf("第 #%d 跳 (%s) SSH 认证/握手失败: %w", hopIdx, addr, err)
+			return nil, fmt.Errorf("hop #%d (%s) SSH handshake/auth failed: %w", hopIdx, addr, err)
 		}
 
 		established = append(established, hopConn{
@@ -141,11 +141,9 @@ func Connect(ctx context.Context, hops []config.HopConfig, opts Options) (*Chain
 			client:  client,
 		})
 
-		// 为当前 ssh.Client 启动标准全局请求与通道丢弃协程，避免连接阻塞
-		// 注意：ssh.NewClient 已内部接管 chans/reqs，无需额外处理，此处记录成功日志
 		_ = chans
 		_ = reqs
-		logf("success", "[#%d] 已建立 SSH 隧道 (%s)", hopIdx, addr)
+		logf("success", "Hop #%d SSH connected (%s)", hopIdx, addr)
 	}
 
 	c := &Chain{
@@ -220,7 +218,7 @@ func buildAuthMethods(hop config.HopConfig) ([]ssh.AuthMethod, error) {
 		}
 		keyBytes, err := os.ReadFile(keyPath)
 		if err != nil {
-			return nil, fmt.Errorf("读取私钥文件失败 (%s): %w", keyPath, err)
+			return nil, fmt.Errorf("failed to read private key (%s): %w", keyPath, err)
 		}
 
 		var signer ssh.Signer
@@ -230,11 +228,11 @@ func buildAuthMethods(hop config.HopConfig) ([]ssh.AuthMethod, error) {
 			signer, err = ssh.ParsePrivateKey(keyBytes)
 			var missing *ssh.PassphraseMissingError
 			if errors.As(err, &missing) {
-				return nil, errors.New("私钥已加密，请填写 Passphrase 密码")
+				return nil, errors.New("private key is encrypted; passphrase required")
 			}
 		}
 		if err != nil {
-			return nil, fmt.Errorf("解析私钥失败: %w", err)
+			return nil, fmt.Errorf("failed to parse private key: %w", err)
 		}
 		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
 	}
@@ -257,7 +255,7 @@ func expandUserPath(p string) (string, error) {
 	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "~\\") {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", fmt.Errorf("解析用户主目录失败: %w", err)
+			return "", fmt.Errorf("failed to resolve home directory: %w", err)
 		}
 		if p == "~" {
 			return home, nil
@@ -298,7 +296,7 @@ func (c *Chain) keepAliveLoop(hop hopConn, isLast bool) {
 				return
 			}
 			if err == nil {
-				err = errors.New("远端 SSH 连接已关闭")
+				err = errors.New("remote SSH connection closed")
 			}
 			c.handleUnexpectedDisconnect(hop.index, err)
 			return
@@ -310,10 +308,10 @@ func (c *Chain) keepAliveLoop(hop hopConn, isLast bool) {
 				}
 				misses++
 				if c.opts.OnLog != nil {
-					c.opts.OnLog("warn", fmt.Sprintf("[#%d] 心跳响应超时 (%d/%d): %v", hop.index, misses, c.opts.KeepAliveMaxMiss, err))
+					c.opts.OnLog("warn", fmt.Sprintf("Hop #%d keepalive timeout (%d/%d): %v", hop.index, misses, c.opts.KeepAliveMaxMiss, err))
 				}
 				if misses >= c.opts.KeepAliveMaxMiss {
-					c.handleUnexpectedDisconnect(hop.index, fmt.Errorf("连续 %d 次心跳无响应: %w", misses, err))
+					c.handleUnexpectedDisconnect(hop.index, fmt.Errorf("keepalive missed %d consecutive times: %w", misses, err))
 					return
 				}
 			} else {
@@ -440,8 +438,14 @@ func closeHopsReverse(hops []hopConn) {
 
 // Probe 从第 1 跳开始按顺序链式拨测直至最后一级节点，验证网络可达性与 SSH 认证，返回总耗时（ms），并在结束时逆序关闭全部临时连接。
 func Probe(ctx context.Context, hops []config.HopConfig, dialTimeout time.Duration) (int64, error) {
+	latencyMs, _, err := ProbeWithLogReason(ctx, hops, dialTimeout)
+	return latencyMs, err
+}
+
+// ProbeWithLogReason 执行链式拨测，同时返回面向 UI 的错误以及标准英文日志原因（logReason）。
+func ProbeWithLogReason(ctx context.Context, hops []config.HopConfig, dialTimeout time.Duration) (int64, string, error) {
 	if len(hops) == 0 {
-		return -1, errors.New("至少需要 1 个 SSH 跳板节点")
+		return -1, "at least 1 SSH hop is required", errors.New("至少需要 1 个 SSH 跳板节点")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -460,7 +464,7 @@ func Probe(ctx context.Context, hops []config.HopConfig, dialTimeout time.Durati
 		hopIdx := i + 1
 		host := strings.TrimSpace(hop.Host)
 		if host == "" {
-			return -1, fmt.Errorf("第 %d 跳主机地址不能为空", hopIdx)
+			return -1, "host address is empty", fmt.Errorf("第 %d 跳主机地址不能为空", hopIdx)
 		}
 		port := hop.Port
 		if port <= 0 || port > 65535 {
@@ -476,11 +480,12 @@ func Probe(ctx context.Context, hops []config.HopConfig, dialTimeout time.Durati
 		addr := net.JoinHostPort(host, strconv.Itoa(port))
 
 		if hop.AuthType == config.AuthKey && strings.TrimSpace(hop.KeyPath) == "" {
-			return -1, fmt.Errorf("第 %d 跳 (%s) 未指定私钥文件路径", hopIdx, addr)
+			return -1, "private key path is required", fmt.Errorf("第 %d 跳 (%s) 未指定私钥文件路径", hopIdx, addr)
 		}
 		authMethods, err := buildAuthMethods(hop)
 		if err != nil {
-			return -1, formatProbeError(hopIdx, addr, "auth_cfg", err)
+			uiErr, logReason := formatProbeErrors(hopIdx, addr, "auth_cfg", err)
+			return -1, logReason, uiErr
 		}
 
 		sshCfg := &ssh.ClientConfig{
@@ -499,14 +504,16 @@ func Probe(ctx context.Context, hops []config.HopConfig, dialTimeout time.Durati
 		}
 		if err != nil {
 			dialCancel()
-			return -1, formatProbeError(hopIdx, addr, "tcp", err)
+			uiErr, logReason := formatProbeErrors(hopIdx, addr, "tcp", err)
+			return -1, logReason, uiErr
 		}
 
 		client, _, _, err := handshakeSSH(dialCtx, rawConn, addr, sshCfg, dialTimeout)
 		dialCancel()
 		if err != nil {
 			_ = rawConn.Close()
-			return -1, formatProbeError(hopIdx, addr, "ssh", err)
+			uiErr, logReason := formatProbeErrors(hopIdx, addr, "ssh", err)
+			return -1, logReason, uiErr
 		}
 
 		established = append(established, hopConn{
@@ -517,38 +524,38 @@ func Probe(ctx context.Context, hops []config.HopConfig, dialTimeout time.Durati
 		})
 	}
 
-	return time.Since(start).Milliseconds(), nil
+	return time.Since(start).Milliseconds(), "", nil
 }
 
-func formatProbeError(hopIdx int, addr, stage string, err error) error {
+func formatProbeErrors(hopIdx int, addr, stage string, err error) (error, string) {
 	if err == nil {
-		return fmt.Errorf("第 %d 跳 (%s) 连接失败", hopIdx, addr)
+		return fmt.Errorf("第 %d 跳 (%s) 连接失败", hopIdx, addr), "connection failed"
 	}
 	if stage == "auth_cfg" {
-		return fmt.Errorf("第 %d 跳 (%s) 私钥配置错误: %v", hopIdx, addr, err)
+		return fmt.Errorf("第 %d 跳 (%s) 私钥配置错误: %v", hopIdx, addr, err), fmt.Sprintf("private key config error: %v", err)
 	}
 
 	var netErr net.Error
 	lower := strings.ToLower(err.Error())
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) || strings.Contains(lower, "i/o timeout") || strings.Contains(lower, "timed out") {
-		return fmt.Errorf("第 %d 跳 (%s) 连接超时", hopIdx, addr)
+		return fmt.Errorf("第 %d 跳 (%s) 连接超时", hopIdx, addr), "connection timed out"
 	}
 
 	if stage == "ssh" {
 		if strings.Contains(lower, "unable to authenticate") || strings.Contains(lower, "permission denied") || strings.Contains(lower, "no supported methods remain") {
-			return fmt.Errorf("第 %d 跳 (%s) 认证失败", hopIdx, addr)
+			return fmt.Errorf("第 %d 跳 (%s) 认证失败", hopIdx, addr), "ssh authentication failed"
 		}
-		return fmt.Errorf("第 %d 跳 (%s) SSH 握手失败: %v", hopIdx, addr, err)
+		return fmt.Errorf("第 %d 跳 (%s) SSH 握手失败: %v", hopIdx, addr, err), fmt.Sprintf("ssh handshake failed: %v", err)
 	}
 
 	if strings.Contains(lower, "connection refused") || strings.Contains(lower, "actively refused") {
-		return fmt.Errorf("第 %d 跳 (%s) 连接被拒绝", hopIdx, addr)
+		return fmt.Errorf("第 %d 跳 (%s) 连接被拒绝", hopIdx, addr), "connection refused"
 	}
 	if strings.Contains(lower, "no such host") || strings.Contains(lower, "lookup") {
-		return fmt.Errorf("第 %d 跳 (%s) 无法解析主机", hopIdx, addr)
+		return fmt.Errorf("第 %d 跳 (%s) 无法解析主机", hopIdx, addr), "host lookup failed"
 	}
 	if strings.Contains(lower, "network is unreachable") || strings.Contains(lower, "no route to host") {
-		return fmt.Errorf("第 %d 跳 (%s) 网络不可达", hopIdx, addr)
+		return fmt.Errorf("第 %d 跳 (%s) 网络不可达", hopIdx, addr), "network unreachable"
 	}
-	return fmt.Errorf("第 %d 跳 (%s) 连接失败: %v", hopIdx, addr, err)
+	return fmt.Errorf("第 %d 跳 (%s) 连接失败: %v", hopIdx, addr, err), fmt.Sprintf("connection failed: %v", err)
 }

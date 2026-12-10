@@ -103,7 +103,7 @@ func handleHTTPConnect(baseCtx context.Context, w http.ResponseWriter, r *http.R
 	cancel()
 	if err != nil {
 		if onLog != nil {
-			onLog("warn", "HTTP CONNECT 拨号失败 ("+target+"): "+err.Error())
+			onLog("warn", "HTTP CONNECT dial failed ("+target+"): "+err.Error())
 		}
 		http.Error(w, "Bad Gateway: "+err.Error(), http.StatusBadGateway)
 		return
@@ -147,7 +147,7 @@ func handleHTTPForward(w http.ResponseWriter, r *http.Request, transport *http.T
 	resp, err := transport.RoundTrip(outReq)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) && onLog != nil {
-			onLog("warn", "HTTP 转发失败 ("+r.Host+"): "+err.Error())
+			onLog("warn", "HTTP forward failed ("+r.Host+"): "+err.Error())
 		}
 		http.Error(w, "Bad Gateway: "+err.Error(), http.StatusBadGateway)
 		return

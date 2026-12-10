@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,17 +41,18 @@ type LogEntry struct {
 
 // TunnelStatus 汇总单条隧道的实时状态、监听端点、错误信息和日志。
 type TunnelStatus struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	State      ConnState  `json:"state"`
-	HopCount   int        `json:"hopCount"`
-	ListenAddr string     `json:"listenAddr"`
-	ListenPort int        `json:"listenPort"`
-	Protocol   string     `json:"protocol"`
-	Summary    string     `json:"summary"`
-	LastError  string     `json:"lastError"`
-	LatencyMs  int64      `json:"latencyMs"`
-	Logs       []LogEntry `json:"logs"`
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	State      ConnState         `json:"state"`
+	HopCount   int               `json:"hopCount"`
+	ListenAddr string            `json:"listenAddr"`
+	ListenPort int               `json:"listenPort"`
+	Protocol   string            `json:"protocol"`
+	Summary    string            `json:"summary"`
+	LastError  string            `json:"lastError"`
+	LatencyMs  int64             `json:"latencyMs"`
+	BindReport *proxy.BindReport `json:"bindReport,omitempty"`
+	Logs       []LogEntry        `json:"logs"`
 }
 
 // GlobalStatus 汇总所有隧道状态与运行计数。
@@ -81,8 +83,10 @@ type TunnelInstance struct {
 	summary      string
 	lastError    string
 	latencyMs    int64
+	bindReport   *proxy.BindReport
 	logs         []LogEntry
 	chain        *sshchain.Chain
+	listeners    []net.Listener
 	proxySrv     *proxy.Server
 	cancelDial   context.CancelFunc
 	sessionToken uint64
@@ -103,6 +107,13 @@ func newTunnelInstance(t config.TunnelConfig) *TunnelInstance {
 func (inst *TunnelInstance) snapshotLocked() TunnelStatus {
 	logsCopy := make([]LogEntry, len(inst.logs))
 	copy(logsCopy, inst.logs)
+	var reportCopy *proxy.BindReport
+	if inst.bindReport != nil {
+		r := *inst.bindReport
+		r.Succeeded = append([]string(nil), inst.bindReport.Succeeded...)
+		r.Failed = append([]proxy.BindError(nil), inst.bindReport.Failed...)
+		reportCopy = &r
+	}
 	return TunnelStatus{
 		ID:         inst.id,
 		Name:       inst.name,
@@ -114,6 +125,7 @@ func (inst *TunnelInstance) snapshotLocked() TunnelStatus {
 		Summary:    inst.summary,
 		LastError:  inst.lastError,
 		LatencyMs:  inst.latencyMs,
+		BindReport: reportCopy,
 		Logs:       logsCopy,
 	}
 }
@@ -122,6 +134,7 @@ func (inst *TunnelInstance) snapshotLocked() TunnelStatus {
 type App struct {
 	ctx            context.Context
 	mu             sync.Mutex
+	bindMu         sync.Mutex
 	cfg            config.AppConfig
 	configPath     string
 	instances      map[string]*TunnelInstance
@@ -188,15 +201,15 @@ func (a *App) startup(ctx context.Context) {
 	a.isMaximized.Store(cfg.WindowMaximized)
 
 	if err != nil {
-		a.appendGlobalLog("warn", "加载配置异常，已回退默认配置: "+err.Error())
+		a.appendGlobalLog("warn", "Failed to load config, falling back to defaults: "+err.Error())
 	} else {
 		if meta.MigratedLegacy {
-			a.appendGlobalLog("success", "已自动将旧版配置迁移至: "+meta.Path)
+			a.appendGlobalLog("success", "Migrated legacy config to "+meta.Path)
 		} else {
-			a.appendGlobalLog("info", fmt.Sprintf("HopSock %s 已启动，加载配置: %s", Version, meta.Path))
+			a.appendGlobalLog("info", fmt.Sprintf("HopSock %s started, loaded config: %s", Version, meta.Path))
 		}
 		if meta.EncryptedUpgraded {
-			a.appendGlobalLog("success", "已自动将配置中的敏感凭据升级为加密存储 (enc:v1)")
+			a.appendGlobalLog("success", "Upgraded stored credentials to encrypted format (enc:v1)")
 		}
 	}
 
@@ -382,7 +395,7 @@ func (a *App) SaveConfig(cfg config.AppConfig) error {
 
 	cfg.Normalize()
 	if err := config.Save(cfg); err != nil {
-		a.appendGlobalLog("error", "保存配置失败: "+err.Error())
+		a.appendGlobalLog("error", "Failed to save config: "+err.Error())
 		return err
 	}
 	a.mu.Lock()
@@ -507,7 +520,7 @@ func (a *App) ExportTunnel(tunnelID string) error {
 	if err := os.WriteFile(savePath, payload, 0o600); err != nil {
 		return fmt.Errorf("写入导出文件失败: %w", err)
 	}
-	a.appendGlobalLog("info", fmt.Sprintf("已导出脱敏隧道配置至: %s", savePath))
+	a.appendGlobalLog("info", fmt.Sprintf("Exported sanitized tunnel config to %s", savePath))
 	return nil
 }
 
@@ -565,7 +578,7 @@ func (a *App) ImportTunnel() (*config.TunnelConfig, error) {
 		return nil, err
 	}
 	a.emitGlobalStatus()
-	a.appendGlobalLog("info", fmt.Sprintf("已导入隧道配置 (端口 %d)", imported.ListenPort))
+	a.appendGlobalLog("info", fmt.Sprintf("Imported tunnel config (port %d)", imported.ListenPort))
 	return &imported, nil
 }
 
@@ -573,7 +586,7 @@ func (a *App) ImportTunnel() (*config.TunnelConfig, error) {
 func (a *App) ConnectTunnel(tunnelID string, cfg config.AppConfig) (TunnelStatus, error) {
 	cfg.Normalize()
 	if err := config.Save(cfg); err != nil {
-		a.appendGlobalLog("warn", "自动保存配置失败: "+err.Error())
+		a.appendGlobalLog("warn", "Auto-save config failed: "+err.Error())
 	}
 
 	a.mu.Lock()
@@ -589,8 +602,42 @@ func (a *App) ConnectTunnel(tunnelID string, cfg config.AppConfig) (TunnelStatus
 	return a.connectSingleTunnel(target)
 }
 
+func tunnelDisplayName(target config.TunnelConfig) string {
+	name := strings.TrimSpace(target.Name)
+	if name != "" {
+		return name
+	}
+	return target.ID
+}
+
+func formatValidationLog(displayName string, t config.TunnelConfig) string {
+	if t.ListenPort < 1 || t.ListenPort > 65535 {
+		return fmt.Sprintf("Tunnel [%s] validation failed: local listen port must be between 1 and 65535", displayName)
+	}
+	if len(t.Hops) == 0 {
+		return fmt.Sprintf("Tunnel [%s] validation failed: at least 1 SSH hop is required", displayName)
+	}
+	for i, h := range t.Hops {
+		idx := i + 1
+		if strings.TrimSpace(h.Host) == "" {
+			return fmt.Sprintf("Tunnel [%s] validation failed: hop #%d host is required", displayName, idx)
+		}
+		if h.Port < 1 || h.Port > 65535 {
+			return fmt.Sprintf("Tunnel [%s] validation failed: hop #%d SSH port must be between 1 and 65535", displayName, idx)
+		}
+		if strings.TrimSpace(h.Username) == "" {
+			return fmt.Sprintf("Tunnel [%s] validation failed: hop #%d username is required", displayName, idx)
+		}
+		if h.AuthType == config.AuthKey && strings.TrimSpace(h.KeyPath) == "" {
+			return fmt.Sprintf("Tunnel [%s] validation failed: hop #%d private key path is required", displayName, idx)
+		}
+	}
+	return fmt.Sprintf("Tunnel [%s] validation failed", displayName)
+}
+
 func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, error) {
 	inst := a.getOrCreateInstance(target)
+	displayName := tunnelDisplayName(target)
 
 	if err := target.ValidateForConnect(); err != nil {
 		inst.mu.Lock()
@@ -599,10 +646,14 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 		inst.lastError = err.Error()
 		inst.summary = err.Error()
 		inst.latencyMs = -1
+		inst.bindReport = nil
+		inst.mu.Unlock()
+
+		a.appendTunnelLog(inst, "error", formatValidationLog(displayName, target))
+		inst.mu.Lock()
 		snap := inst.snapshotLocked()
 		inst.mu.Unlock()
 
-		a.appendTunnelLog(inst, "error", err.Error())
 		a.emitTunnelStatus(snap)
 		a.emitGlobalStatus()
 		return snap, err
@@ -611,66 +662,81 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	// 清理该隧道自身可能残留的旧连接（绝不触碰其他隧道）
 	a.teardownInstance(inst)
 
-	dialCtx, cancelDial := context.WithCancel(context.Background())
+	// 1. 先绑端口（精确分场景绑定：127.0.0.1 单口监听，0.0.0.0 逐网卡绑定）
+	a.bindMu.Lock()
+	listeners, report := proxy.BindListeners(target.ListenAddr, target.ListenPort)
+	a.bindMu.Unlock()
 
-	// 持 a.mu 原子检查端口冲突并预占 StateConnecting，防止并发启动同端口冲突
-	a.mu.Lock()
-	for otherID, other := range a.instances {
-		if otherID == target.ID {
-			continue
-		}
-		other.mu.Lock()
-		busy := other.state == StateConnecting || other.state == StateConnected
-		otherPort := other.listenPort
-		otherName := other.name
-		other.mu.Unlock()
+	report.TunnelID = target.ID
+	report.TunnelName = displayName
 
-		if busy && otherPort == target.ListenPort {
-			a.mu.Unlock()
-			cancelDial()
+	if report.Status == "failed" {
+		summaryErr := proxy.FormatBindSummary(report)
+		err := errors.New(summaryErr)
 
-			if otherName == "" {
-				otherName = otherID
+		inst.mu.Lock()
+		inst.name = target.Name
+		inst.state = StateError
+		inst.hopCount = 0
+		inst.listenPort = target.ListenPort
+		inst.listenAddr = net.JoinHostPort(target.ListenAddr, strconv.Itoa(target.ListenPort))
+		inst.protocol = string(target.Protocol)
+		inst.lastError = summaryErr
+		inst.summary = summaryErr
+		inst.latencyMs = -1
+		inst.bindReport = &report
+		inst.mu.Unlock()
+
+		if target.ListenAddr != "0.0.0.0" {
+			f := report.Failed[0]
+			a.appendTunnelLog(inst, "error", fmt.Sprintf("[ERROR] Tunnel [%s] failed to start: listen tcp %s failed (%s)", displayName, f.Addr, proxy.EnglishBindReason(f)))
+		} else {
+			a.appendTunnelLog(inst, "error", fmt.Sprintf("[ERROR] Tunnel [%s] failed to start: failed to bind any interface on 0.0.0.0:%d", displayName, target.ListenPort))
+			for _, f := range report.Failed {
+				a.appendTunnelLog(inst, "error", fmt.Sprintf("[ERROR]  Failed: %s (%s)", f.Addr, proxy.EnglishBindReason(f)))
 			}
-			err := fmt.Errorf("本地端口 %d 已被运行中的隧道「%s」占用，请先更换端口或断开原隧道", target.ListenPort, otherName)
-
-			inst.mu.Lock()
-			inst.name = target.Name
-			inst.state = StateError
-			inst.lastError = err.Error()
-			inst.summary = err.Error()
-			inst.latencyMs = -1
-			snap := inst.snapshotLocked()
-			inst.mu.Unlock()
-
-			a.appendTunnelLog(inst, "error", err.Error())
-			a.emitTunnelStatus(snap)
-			a.emitGlobalStatus()
-			return snap, err
 		}
+
+		inst.mu.Lock()
+		snap := inst.snapshotLocked()
+		inst.mu.Unlock()
+
+		a.emitTunnelStatus(snap)
+		a.emitGlobalStatus()
+		a.emitBindReport(report)
+		return snap, err
 	}
 
+	dialCtx, cancelDial := context.WithCancel(context.Background())
+
+	// 立即将已绑定的监听器存入实例，确保 SSH 握手期间取消或退出时能同步释放所有端口
 	inst.mu.Lock()
 	inst.sessionToken++
 	token := inst.sessionToken
 	inst.name = target.Name
 	inst.cancelDial = cancelDial
+	inst.listeners = listeners
+	inst.bindReport = &report
 	inst.state = StateConnecting
 	inst.hopCount = len(target.Hops)
 	inst.listenPort = target.ListenPort
-	inst.listenAddr = net.JoinHostPort(target.ListenAddr, strconv.Itoa(target.ListenPort))
+	if len(report.Succeeded) > 0 && (target.ListenAddr != "0.0.0.0" || report.Status == "partial") {
+		inst.listenAddr = report.Succeeded[0]
+	} else {
+		inst.listenAddr = net.JoinHostPort(target.ListenAddr, strconv.Itoa(target.ListenPort))
+	}
 	inst.protocol = string(target.Protocol)
 	inst.lastError = ""
 	inst.latencyMs = -1
 	inst.summary = fmt.Sprintf("正在建立 %d 级 SSH 跳板链路...", len(target.Hops))
 	connectingSnap := inst.snapshotLocked()
 	inst.mu.Unlock()
-	a.mu.Unlock()
 
-	a.appendTunnelLog(inst, "info", fmt.Sprintf("开始建立 %d 跳隧道，本地监听 %s (%s)", len(target.Hops), connectingSnap.ListenAddr, target.Protocol))
+	a.appendTunnelLog(inst, "info", fmt.Sprintf("Tunnel [%s] pre-bound %d address(es), dialing %d-hop SSH chain (%s)", displayName, len(listeners), len(target.Hops), target.Protocol))
 	a.emitTunnelStatus(connectingSnap)
 	a.emitGlobalStatus()
 
+	// 2. 再连 SSH 跳板链
 	chain, err := sshchain.Connect(dialCtx, target.Hops, sshchain.Options{
 		DialTimeout:       10 * time.Second,
 		KeepAliveInterval: 15 * time.Second,
@@ -689,20 +755,26 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	cancelDial()
 
 	if err != nil {
+		var toClose []net.Listener
 		inst.mu.Lock()
+		toClose = inst.listeners
+		inst.listeners = nil
+		inst.cancelDial = nil
 		if inst.sessionToken != token || inst.state == StateDisconnected {
 			snap := inst.snapshotLocked()
 			inst.mu.Unlock()
+			proxy.CloseListeners(toClose)
 			return snap, errors.New("连接已取消")
 		}
-		inst.cancelDial = nil
 		inst.state = StateError
 		inst.hopCount = 0
 		inst.lastError = err.Error()
 		inst.summary = err.Error()
+		inst.bindReport = nil
 		snap := inst.snapshotLocked()
 		inst.mu.Unlock()
 
+		proxy.CloseListeners(toClose)
 		a.appendTunnelLog(inst, "error", err.Error())
 		a.emitTunnelStatus(snap)
 		a.emitGlobalStatus()
@@ -712,24 +784,32 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	// 检查拨号期间是否被主动取消
 	inst.mu.Lock()
 	if inst.sessionToken != token {
+		toClose := inst.listeners
+		inst.listeners = nil
 		snap := inst.snapshotLocked()
 		inst.mu.Unlock()
+		proxy.CloseListeners(toClose)
 		chain.Close()
 		return snap, errors.New("连接已取消")
 	}
+	activeListeners := inst.listeners
 	inst.mu.Unlock()
 
-	srv, err := proxy.Start(target.ListenAddr, target.ListenPort, target.Protocol, chain.DialContext, func(level, msg string) {
+	// 3. 将所有已绑定监听器接入多协议代理服务
+	srv, err := proxy.StartWithListeners(activeListeners, target.Protocol, chain.DialContext, func(level, msg string) {
 		a.appendTunnelLog(inst, level, msg)
 	})
 	if err != nil {
+		proxy.CloseListeners(activeListeners)
 		chain.Close()
 		inst.mu.Lock()
+		inst.listeners = nil
 		inst.cancelDial = nil
 		inst.state = StateError
 		inst.hopCount = 0
 		inst.lastError = err.Error()
 		inst.summary = err.Error()
+		inst.bindReport = nil
 		snap := inst.snapshotLocked()
 		inst.mu.Unlock()
 
@@ -741,6 +821,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 
 	inst.mu.Lock()
 	if inst.sessionToken != token {
+		inst.listeners = nil
 		snap := inst.snapshotLocked()
 		inst.mu.Unlock()
 		srv.Close()
@@ -750,17 +831,50 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	inst.cancelDial = nil
 	inst.chain = chain
 	inst.proxySrv = srv
+	inst.listeners = activeListeners
 	inst.state = StateConnected
 	inst.hopCount = chain.HopCount()
-	inst.listenAddr = srv.Addr()
+	if report.Status == "partial" && len(report.Succeeded) > 0 {
+		inst.listenAddr = report.Succeeded[0]
+	} else if target.ListenAddr == "0.0.0.0" {
+		inst.listenAddr = net.JoinHostPort("0.0.0.0", strconv.Itoa(target.ListenPort))
+	} else if len(report.Succeeded) > 0 {
+		inst.listenAddr = report.Succeeded[0]
+	} else {
+		inst.listenAddr = srv.Addr()
+	}
 	inst.listenPort = target.ListenPort
 	inst.protocol = string(target.Protocol)
 	inst.lastError = ""
-	inst.summary = fmt.Sprintf("代理运行中 · %d 跳隧道 · %s", inst.hopCount, inst.listenAddr)
+	if report.Status == "partial" {
+		inst.summary = fmt.Sprintf("部分网卡运行中 · %d 跳隧道 · %d 成功 / %d 失败", inst.hopCount, len(report.Succeeded), len(report.Failed))
+	} else {
+		inst.summary = fmt.Sprintf("代理运行中 · %d 跳隧道 · %s", inst.hopCount, inst.listenAddr)
+	}
+	inst.bindReport = &report
+	listenAddrSnap := inst.listenAddr
+	hopCountSnap := inst.hopCount
+	inst.mu.Unlock()
+
+	if report.Status == "partial" {
+		a.appendTunnelLog(inst, "warn", fmt.Sprintf("[WARN] Tunnel [%s] partially bound on 0.0.0.0:%d", displayName, target.ListenPort))
+		a.appendTunnelLog(inst, "success", fmt.Sprintf("[INFO]   Bound: %s", strings.Join(report.Succeeded, ", ")))
+		for _, f := range report.Failed {
+			a.appendTunnelLog(inst, "error", fmt.Sprintf("[ERROR]  Failed: %s (%s)", f.Addr, proxy.EnglishBindReason(f)))
+		}
+		a.emitBindReport(report)
+	} else {
+		listenSummary := listenAddrSnap
+		if target.ListenAddr == "0.0.0.0" && len(report.Succeeded) > 0 {
+			listenSummary = strings.Join(report.Succeeded, ", ")
+		}
+		a.appendTunnelLog(inst, "success", fmt.Sprintf("[INFO] Tunnel [%s] listening on %s (%s, %d hop(s))", displayName, listenSummary, target.Protocol, hopCountSnap))
+	}
+
+	inst.mu.Lock()
 	snap := inst.snapshotLocked()
 	inst.mu.Unlock()
 
-	a.appendTunnelLog(inst, "success", fmt.Sprintf("本地代理已就绪: %s [%s]，共 %d 跳", snap.ListenAddr, target.Protocol, snap.HopCount))
 	a.emitTunnelStatus(snap)
 	a.emitGlobalStatus()
 	go a.pingInstanceOnce(inst, token)
@@ -813,7 +927,18 @@ func (a *App) TestHopConnectivity(hops []config.HopConfig, targetIndex int) (*Pr
 		baseCtx = context.Background()
 	}
 
-	latencyMs, err := sshchain.Probe(baseCtx, chainHops, 8*time.Second)
+	latencyMs, logReason, err := sshchain.ProbeWithLogReason(baseCtx, chainHops, 8*time.Second)
+
+	targetHop := hops[targetIndex]
+	probePort := targetHop.Port
+	if probePort <= 0 || probePort > 65535 {
+		probePort = 22
+	}
+	probeHost := strings.TrimSpace(targetHop.Host)
+	if probeHost == "" {
+		probeHost = "unset"
+	}
+	probeAddr := net.JoinHostPort(probeHost, strconv.Itoa(probePort))
 
 	a.mu.Lock()
 	activeID := a.cfg.ActiveID
@@ -822,10 +947,11 @@ func (a *App) TestHopConnectivity(hops []config.HopConfig, targetIndex int) (*Pr
 
 	if err != nil {
 		msg := err.Error()
+		logMsg := fmt.Sprintf("[ERROR] Probe hop #%d (%s) failed: %s", targetIndex+1, probeAddr, logReason)
 		if activeInst != nil {
-			a.appendTunnelLog(activeInst, "error", fmt.Sprintf("[拨测 #%d] %s", targetIndex+1, msg))
+			a.appendTunnelLog(activeInst, "error", logMsg)
 		} else {
-			a.appendGlobalLog("error", fmt.Sprintf("[拨测 #%d] %s", targetIndex+1, msg))
+			a.appendGlobalLog("error", logMsg)
 		}
 		return &ProbeResult{
 			Success:   false,
@@ -834,10 +960,11 @@ func (a *App) TestHopConnectivity(hops []config.HopConfig, targetIndex int) (*Pr
 		}, nil
 	}
 
+	okLogMsg := fmt.Sprintf("[INFO] Probe hop #%d (%s) succeeded: %dms", targetIndex+1, probeAddr, latencyMs)
 	if activeInst != nil {
-		a.appendTunnelLog(activeInst, "success", fmt.Sprintf("[拨测 #%d] 链式连通正常 (%dms)", targetIndex+1, latencyMs))
+		a.appendTunnelLog(activeInst, "success", okLogMsg)
 	} else {
-		a.appendGlobalLog("success", fmt.Sprintf("[拨测 #%d] 链式连通正常 (%dms)", targetIndex+1, latencyMs))
+		a.appendGlobalLog("success", okLogMsg)
 	}
 	return &ProbeResult{
 		Success:   true,
@@ -896,12 +1023,17 @@ func (a *App) DisconnectTunnel(tunnelID string) TunnelStatus {
 	inst.hopCount = 0
 	inst.lastError = ""
 	inst.latencyMs = -1
+	inst.bindReport = nil
 	inst.summary = "已断开连接"
 	snap := inst.snapshotLocked()
 	inst.mu.Unlock()
 
 	if wasActive {
-		a.appendTunnelLog(inst, "info", "已安全断开本地代理与所有 SSH 跳板连接")
+		name := strings.TrimSpace(snap.Name)
+		if name == "" {
+			name = tunnelID
+		}
+		a.appendTunnelLog(inst, "info", fmt.Sprintf("Tunnel [%s] disconnected cleanly", name))
 	}
 	a.emitTunnelStatus(snap)
 	a.emitGlobalStatus()
@@ -912,7 +1044,7 @@ func (a *App) DisconnectTunnel(tunnelID string) TunnelStatus {
 func (a *App) ConnectAll(cfg config.AppConfig) GlobalStatus {
 	cfg.Normalize()
 	if err := config.Save(cfg); err != nil {
-		a.appendGlobalLog("warn", "自动保存配置失败: "+err.Error())
+		a.appendGlobalLog("warn", "Auto-save config failed: "+err.Error())
 	}
 
 	a.mu.Lock()
@@ -967,9 +1099,11 @@ func (a *App) teardownInstance(inst *TunnelInstance) {
 	inst.mu.Lock()
 	cancel := inst.cancelDial
 	srv := inst.proxySrv
+	listeners := inst.listeners
 	chain := inst.chain
 	inst.cancelDial = nil
 	inst.proxySrv = nil
+	inst.listeners = nil
 	inst.chain = nil
 	inst.mu.Unlock()
 
@@ -979,6 +1113,7 @@ func (a *App) teardownInstance(inst *TunnelInstance) {
 	if srv != nil {
 		srv.Close()
 	}
+	proxy.CloseListeners(listeners)
 	if chain != nil {
 		chain.Close()
 	}
@@ -991,8 +1126,10 @@ func (a *App) handleUnexpectedDisconnect(inst *TunnelInstance, token uint64, hop
 		return
 	}
 	srv := inst.proxySrv
+	listeners := inst.listeners
 	chain := inst.chain
 	inst.proxySrv = nil
+	inst.listeners = nil
 	inst.chain = nil
 	inst.state = StateError
 	inst.hopCount = 0
@@ -1006,20 +1143,35 @@ func (a *App) handleUnexpectedDisconnect(inst *TunnelInstance, token uint64, hop
 	if srv != nil {
 		srv.Close()
 	}
+	proxy.CloseListeners(listeners)
 	if chain != nil {
 		chain.Close()
 	}
 
-	a.appendTunnelLog(inst, "error", msg)
+	a.appendTunnelLog(inst, "error", fmt.Sprintf("Hop #%d disconnected unexpectedly: %v", hopIdx, err))
 	a.emitTunnelStatus(snap)
 	a.emitGlobalStatus()
+}
+
+func formatLogLine(level, msg string) string {
+	if strings.HasPrefix(msg, "[INFO]") || strings.HasPrefix(msg, "[WARN]") || strings.HasPrefix(msg, "[ERROR]") {
+		return msg
+	}
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "error":
+		return "[ERROR] " + msg
+	case "warn":
+		return "[WARN] " + msg
+	default:
+		return "[INFO] " + msg
+	}
 }
 
 func (a *App) appendTunnelLog(inst *TunnelInstance, level, msg string) {
 	entry := LogEntry{
 		Time:     time.Now().Format("15:04:05"),
 		Level:    level,
-		Message:  msg,
+		Message:  formatLogLine(level, msg),
 		TunnelID: inst.id,
 	}
 
@@ -1039,7 +1191,7 @@ func (a *App) appendGlobalLog(level, msg string) {
 	entry := LogEntry{
 		Time:    time.Now().Format("15:04:05"),
 		Level:   level,
-		Message: msg,
+		Message: formatLogLine(level, msg),
 	}
 
 	a.mu.Lock()
@@ -1062,4 +1214,11 @@ func (a *App) emitGlobalStatus() {
 		return
 	}
 	runtime.EventsEmit(a.ctx, "global:status", a.GetAllStatus())
+}
+
+func (a *App) emitBindReport(report proxy.BindReport) {
+	if a.ctx == nil {
+		return
+	}
+	runtime.EventsEmit(a.ctx, "tunnel:bind-report", report)
 }

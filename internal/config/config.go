@@ -639,7 +639,7 @@ func decryptConfigSecrets(cfg *AppConfig) (hasPlaintext bool, warnings []LoadWar
 		tun := &cfg.Tunnels[ti]
 		tunLabel := tun.Name
 		if tunLabel == "" {
-			tunLabel = fmt.Sprintf("端口 %d", tun.ListenPort)
+			tunLabel = fmt.Sprintf("port %d", tun.ListenPort)
 		}
 		for hi := range tun.Hops {
 			hop := &tun.Hops[hi]
@@ -649,7 +649,7 @@ func decryptConfigSecrets(cfg *AppConfig) (hasPlaintext bool, warnings []LoadWar
 					hop.Password = ""
 					warnings = append(warnings, LoadWarning{
 						TunnelID: tun.ID,
-						Message:  fmt.Sprintf("隧道「%s」第 #%d 跳密码解密失败（可能来自其他设备），已置空请重新输入", tunLabel, hi+1),
+						Message:  fmt.Sprintf("Tunnel [%s] hop #%d password decryption failed (possibly from another machine); cleared", tunLabel, hi+1),
 					})
 				} else {
 					hop.Password = plain
@@ -664,7 +664,7 @@ func decryptConfigSecrets(cfg *AppConfig) (hasPlaintext bool, warnings []LoadWar
 					hop.Passphrase = ""
 					warnings = append(warnings, LoadWarning{
 						TunnelID: tun.ID,
-						Message:  fmt.Sprintf("隧道「%s」第 #%d 跳私钥 Passphrase 解密失败（可能来自其他设备），已置空请重新输入", tunLabel, hi+1),
+						Message:  fmt.Sprintf("Tunnel [%s] hop #%d key passphrase decryption failed (possibly from another machine); cleared", tunLabel, hi+1),
 					})
 				} else {
 					hop.Passphrase = plain
@@ -686,7 +686,7 @@ func decryptConfigSecrets(cfg *AppConfig) (hasPlaintext bool, warnings []LoadWar
 			if err != nil {
 				sh.Password = ""
 				warnings = append(warnings, LoadWarning{
-					Message: fmt.Sprintf("常用节点「%s」密码解密失败（可能来自其他设备），已置空请重新输入", label),
+					Message: fmt.Sprintf("Saved host [%s] password decryption failed (possibly from another machine); cleared", label),
 				})
 			} else {
 				sh.Password = plain
@@ -700,7 +700,7 @@ func decryptConfigSecrets(cfg *AppConfig) (hasPlaintext bool, warnings []LoadWar
 			if err != nil {
 				sh.Passphrase = ""
 				warnings = append(warnings, LoadWarning{
-					Message: fmt.Sprintf("常用节点「%s」私钥 Passphrase 解密失败（可能来自其他设备），已置空请重新输入", label),
+					Message: fmt.Sprintf("Saved host [%s] key passphrase decryption failed (possibly from another machine); cleared", label),
 				})
 			} else {
 				sh.Passphrase = plain

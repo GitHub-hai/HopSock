@@ -181,3 +181,98 @@ func TestMixedProxyProtocols(t *testing.T) {
 		t.Fatalf("expected listener closed after Close()")
 	}
 }
+
+func TestFilterIPv4Addrs(t *testing.T) {
+	got := filterIPv4Addrs([]net.IP{
+		net.ParseIP("0.0.0.0"),
+		net.ParseIP("169.254.12.34"),
+		net.ParseIP("::1"),
+		net.ParseIP("fe80::1"),
+		net.ParseIP("192.168.1.20"),
+		net.ParseIP("10.0.0.5"),
+		net.ParseIP("192.168.1.20"),
+	})
+
+	if len(got) != 3 || got[0] != "127.0.0.1" || got[1] != "10.0.0.5" || got[2] != "192.168.1.20" {
+		t.Fatalf("unexpected filtered IPv4 addrs: %v", got)
+	}
+}
+
+func TestBindListenersAndMultiListenerServer(t *testing.T) {
+	// 占用一个空闲端口上的 127.0.0.1
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	defer ln.Close()
+
+	// 场景一：127.0.0.1 被占用 -> failed + 端口已被占用
+	listeners, report := BindListeners("127.0.0.1", port)
+	if len(listeners) != 0 || report.Status != "failed" || len(report.Failed) != 1 || report.Failed[0].ReasonCode != "in_use" {
+		CloseListeners(listeners)
+		t.Fatalf("expected failed in_use report, got listeners=%d report=%+v", len(listeners), report)
+	}
+
+	// 场景二模拟：同时绑定 127.0.0.1 (已占) 与 127.0.0.2/可用地址（或使用多网卡真实 IP）
+	// 找一个当前主机额外可用的地址（如 127.0.0.2 在 Windows/Linux 回环上可绑定，若不可用则跳过部分成功测试并测双成功）
+	testLn, err2 := net.Listen("tcp", "127.0.0.2:0")
+	if err2 == nil {
+		_ = testLn.Close()
+		partListeners, partReport := BindListenersOnAddrs("0.0.0.0", []string{"127.0.0.1", "127.0.0.2"}, port)
+		if partReport.Status != "partial" || len(partListeners) != 1 || len(partReport.Succeeded) != 1 || len(partReport.Failed) != 1 {
+			CloseListeners(partListeners)
+			t.Fatalf("expected partial bind report, got listeners=%d report=%+v", len(partListeners), partReport)
+		}
+
+		echoAddr := startLocalEcho(t)
+		_, echoPortStr, _ := net.SplitHostPort(echoAddr)
+		echoPort, _ := strconv.Atoi(echoPortStr)
+		directDial := (&net.Dialer{Timeout: 3 * time.Second}).DialContext
+
+		srv, srvErr := StartWithListeners(partListeners, config.ProtoSOCKS5, directDial, nil)
+		if srvErr != nil {
+			CloseListeners(partListeners)
+			t.Fatalf("StartWithListeners failed: %v", srvErr)
+		}
+
+		// 验证成功监听的 127.0.0.2:port 代理转发可用
+		c, dialErr := net.DialTimeout("tcp", partReport.Succeeded[0], 3*time.Second)
+		if dialErr != nil {
+			srv.Close()
+			t.Fatalf("dial partial listener %s failed: %v", partReport.Succeeded[0], dialErr)
+		}
+		_, _ = c.Write([]byte{0x05, 0x01, 0x00})
+		var authResp [2]byte
+		if _, err := io.ReadFull(c, authResp[:]); err != nil || authResp != [2]byte{0x05, 0x00} {
+			_ = c.Close()
+			srv.Close()
+			t.Fatalf("socks5 auth on partial listener failed: %v %v", authResp, err)
+		}
+		ip := net.ParseIP("127.0.0.1").To4()
+		req := []byte{0x05, 0x01, 0x00, 0x01, ip[0], ip[1], ip[2], ip[3], byte(echoPort >> 8), byte(echoPort)}
+		_, _ = c.Write(req)
+		var rep [10]byte
+		if _, err := io.ReadFull(c, rep[:]); err != nil || rep[1] != 0x00 {
+			_ = c.Close()
+			srv.Close()
+			t.Fatalf("socks5 connect on partial listener failed: %v %v", rep, err)
+		}
+		_, _ = c.Write([]byte("multi-ok"))
+		rb := make([]byte, 8)
+		if _, err := io.ReadFull(c, rb); err != nil || string(rb) != "multi-ok" {
+			_ = c.Close()
+			srv.Close()
+			t.Fatalf("socks5 echo on partial listener mismatch: %q %v", rb, err)
+		}
+		_ = c.Close()
+
+		// 关闭后端口应完全释放
+		srv.Close()
+		if reLn, reErr := net.Listen("tcp", partReport.Succeeded[0]); reErr != nil {
+			t.Fatalf("expected %s released after srv.Close(): %v", partReport.Succeeded[0], reErr)
+		} else {
+			_ = reLn.Close()
+		}
+	}
+}

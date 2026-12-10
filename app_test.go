@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"hopsock/internal/config"
+	"hopsock/internal/proxy"
 )
 
 func startAppTestSSH(t *testing.T, user, password string) (string, int) {
@@ -448,5 +449,154 @@ func TestUpdateWindowGeometryPreservesNormalSizeOnMaximize(t *testing.T) {
 	got := app.GetConfig()
 	if got.WindowWidth != 540 || got.WindowHeight != 820 || !got.WindowMaximized {
 		t.Fatalf("expected normal size (540, 820) preserved on maximize, got (%d, %d, %v)", got.WindowWidth, got.WindowHeight, got.WindowMaximized)
+	}
+}
+
+func TestBindFirstAndRollbackOnSSHFailure(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	h1, p1 := startAppTestSSH(t, "u1", "pw1")
+	lp := reserveFreePort(t)
+
+	// 1. 占用 127.0.0.1:lp，验证先绑端口失败立即返回（不等待 SSH 超时）
+	occupier, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", lp))
+	if err != nil {
+		t.Fatalf("occupy port: %v", err)
+	}
+	defer occupier.Close()
+
+	app := NewApp()
+	t.Cleanup(func() {
+		app.DisconnectAll()
+	})
+
+	cfgFail := config.AppConfig{
+		ActiveID: "t-occupied",
+		Tunnels: []config.TunnelConfig{
+			{
+				ID:         "t-occupied",
+				Name:       "占用测试",
+				ListenAddr: "127.0.0.1",
+				ListenPort: lp,
+				Protocol:   config.ProtoMixed,
+				Hops: []config.HopConfig{
+					// 不可达地址，如果没先绑端口会等待 10s 超时
+					{ID: "h1", Host: "203.0.113.1", Port: 22, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+				},
+			},
+		},
+	}
+
+	stFail, bindErr := app.ConnectTunnel("t-occupied", cfgFail)
+	if bindErr == nil || stFail.State != StateError || stFail.BindReport == nil || stFail.BindReport.Status != "failed" {
+		t.Fatalf("expected immediate failed BindReport, got state=%s report=%+v err=%v", stFail.State, stFail.BindReport, bindErr)
+	}
+	if len(stFail.Logs) == 0 || !strings.Contains(stFail.Logs[len(stFail.Logs)-1].Message, "[ERROR] Tunnel [") || !strings.Contains(stFail.Logs[len(stFail.Logs)-1].Message, "address already in use") {
+		t.Fatalf("expected English [ERROR] log entry with address already in use, got %+v", stFail.Logs)
+	}
+
+	// 验证拨测成功与失败日志均输出标准英文格式
+	app.mu.Lock()
+	app.cfg.ActiveID = "t-occupied"
+	app.mu.Unlock()
+	if probeOK, err := app.TestHopConnectivity([]config.HopConfig{
+		{ID: "h1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+	}, 0); err != nil || !probeOK.Success {
+		t.Fatalf("expected probe success, got %+v err=%v", probeOK, err)
+	}
+	if probeFail, err := app.TestHopConnectivity([]config.HopConfig{
+		{ID: "h1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "wrong"},
+	}, 0); err != nil || probeFail.Success {
+		t.Fatalf("expected probe failure, got %+v err=%v", probeFail, err)
+	}
+	gsProbe := app.GetAllStatus()
+	probeLogs := gsProbe.Tunnels["t-occupied"].Logs
+	var sawProbeOK, sawProbeErr bool
+	for _, entry := range probeLogs {
+		if strings.Contains(entry.Message, "[INFO] Probe hop #1") && strings.Contains(entry.Message, "succeeded:") {
+			sawProbeOK = true
+		}
+		if strings.Contains(entry.Message, "[ERROR] Probe hop #1") && strings.Contains(entry.Message, "ssh authentication failed") {
+			sawProbeErr = true
+		}
+	}
+	if !sawProbeOK || !sawProbeErr {
+		t.Fatalf("expected English probe logs, got %+v", probeLogs)
+	}
+
+	// 2. 端口空闲但 SSH 密码错误，验证预先绑定的本地端口必须完全回滚释放
+	freePort := reserveFreePort(t)
+	cfgSSHFail := config.AppConfig{
+		ActiveID: "t-ssh-fail",
+		Tunnels: []config.TunnelConfig{
+			{
+				ID:         "t-ssh-fail",
+				Name:       "回滚测试",
+				ListenAddr: "127.0.0.1",
+				ListenPort: freePort,
+				Protocol:   config.ProtoMixed,
+				Hops: []config.HopConfig{
+					{ID: "h1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "wrong"},
+				},
+			},
+		},
+	}
+	stSSH, sshErr := app.ConnectTunnel("t-ssh-fail", cfgSSHFail)
+	if sshErr == nil || stSSH.State != StateError {
+		t.Fatalf("expected SSH error, got state=%s err=%v", stSSH.State, sshErr)
+	}
+	reLn, reErr := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", freePort))
+	if reErr != nil {
+		t.Fatalf("expected pre-bound port %d rolled back and released after SSH failure: %v", freePort, reErr)
+	}
+	_ = reLn.Close()
+
+	// 3. 若本机存在除 127.0.0.1 外的活跃 IPv4 网口，验证 0.0.0.0 部分网卡绑定与断开释放
+	if len(proxy.CollectUpIPv4Addrs()) > 1 {
+		cfgPartial := config.AppConfig{
+			ActiveID: "t-partial",
+			Tunnels: []config.TunnelConfig{
+				{
+					ID:         "t-partial",
+					Name:       "多网卡部分监听",
+					ListenAddr: "0.0.0.0",
+					ListenPort: lp, // 127.0.0.1:lp 仍被 occupier 占用
+					Protocol:   config.ProtoMixed,
+					Hops: []config.HopConfig{
+						{ID: "h1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+					},
+				},
+			},
+		}
+		stPartial, partialErr := app.ConnectTunnel("t-partial", cfgPartial)
+		if partialErr != nil || stPartial.State != StateConnected || stPartial.BindReport == nil || stPartial.BindReport.Status != "partial" {
+			t.Fatalf("expected partial connected BindReport, got state=%s report=%+v err=%v", stPartial.State, stPartial.BindReport, partialErr)
+		}
+		var sawWarn, sawBound, sawFailed bool
+		for _, entry := range stPartial.Logs {
+			if strings.Contains(entry.Message, "[WARN] Tunnel [") && strings.Contains(entry.Message, "partially bound") {
+				sawWarn = true
+			}
+			if strings.Contains(entry.Message, "[INFO]   Bound:") {
+				sawBound = true
+			}
+			if strings.Contains(entry.Message, "[ERROR]  Failed:") && strings.Contains(entry.Message, "address already in use") {
+				sawFailed = true
+			}
+		}
+		if !sawWarn || !sawBound || !sawFailed {
+			t.Fatalf("expected English partial bind logs ([WARN]/[INFO]   Bound:/[ERROR]  Failed:), got %+v", stPartial.Logs)
+		}
+
+		// 验证断开后所有成功绑定的网卡端口均可重新监听
+		app.DisconnectTunnel("t-partial")
+		for _, ep := range stPartial.BindReport.Succeeded {
+			chkLn, chkErr := net.Listen("tcp", ep)
+			if chkErr != nil {
+				t.Fatalf("expected partial listener %s released on disconnect: %v", ep, chkErr)
+			}
+			_ = chkLn.Close()
+		}
 	}
 }

@@ -113,7 +113,7 @@ func handleSOCKS5(ctx context.Context, conn *peekConn, dial DialFunc, onLog LogF
 		}
 		_, _ = conn.Write([]byte{socks5Ver, rep, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 		if onLog != nil {
-			onLog("warn", "SOCKS5 拨号失败 ("+target+"): "+err.Error())
+			onLog("warn", "SOCKS5 dial failed ("+target+"): "+err.Error())
 		}
 		return
 	}

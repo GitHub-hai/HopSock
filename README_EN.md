@@ -27,7 +27,7 @@ A lightweight desktop multi-hop SSH proxy tool built with **Go + Wails v2**, pur
 - **Concurrent Multi-Tunnel & Port Routing**
   - Create and run multiple isolated tunnels simultaneously, each with its own listen address (`127.0.0.1` localhost-only or `0.0.0.0` LAN-exposed), local port, and proxy protocol.
   - Supports `Mixed` (auto-detects HTTP / SOCKS5 / SOCKS4 on a single port), `SOCKS5`, `HTTP / HTTPS CONNECT`, and `SOCKS4 / 4a`.
-  - Horizontal wheel-scrollable tab bar, quick dropdown with **drag-to-reorder**, independent start/stop controls, and atomic local port conflict detection.
+  - Horizontal wheel-scrollable tab bar, quick dropdown with **drag-to-reorder**, and independent start/stop controls; binds local ports before dialing SSH (auto-rollback on SSH failure), with conflict error dialogs for `127.0.0.1` and per-interface partial binding (`0.0.0.0`) showing succeeded/failed lists.
   - **Sanitized Tunnel Import / Export**: Export a single tunnel as JSON with passwords, passphrases, and internal IDs stripped for safe sharing; importing enforces password clearing and activates a new tunnel tab.
 
 - **Transparent Credential Encryption**
@@ -35,7 +35,7 @@ A lightweight desktop multi-hop SSH proxy tool built with **Go + Wails v2**, pur
   - Passwords and private key passphrases are encrypted at rest with **AES-256-GCM** (`enc:v1:` prefix) using a key derived from the local machine fingerprint (`machineid` + SHA-256), without mutating in-memory plaintext copies.
 
 - **Lightweight Native Desktop Experience**
-  - Compact `380 × 650` dual-theme glassmorphic frameless window with high-contrast theme-aware scrollbars, powered by offline-bundled HTML5 + Tailwind CSS + Alpine.js with zero Node.js runtime dependency.
+  - Compact `380 × 650` dual-theme glassmorphic frameless window (with high-contrast theme-aware scrollbars), supporting resizable normal bounds (clamped to `900 × screen work-area height`) and `900px × full-height` maximize (draggable header, double-click restore, silent geometry persistence, and tray wakeup preservation); runtime logs are standardized in English (`[INFO]` / `[WARN]` / `[ERROR]`), powered by offline-bundled HTML5 + Tailwind CSS + Alpine.js with zero Node.js runtime dependency.
   - **Synced RTT Latency & Status Indicators**: Reuses KeepAlive heartbeats to measure last-hop RTT (`< 100ms` emerald / `100–300ms` amber / `> 300ms` rose pulsing dots), syncing tab indicators, dropdown dots, and the bottom-left status dot in real time; click the badge to ping immediately.
   - **Cross-Platform System Tray & Close Action**: Standard OS minimize keeps the window in the taskbar/Dock; closing the window can be configured as **Ask / Minimize to Tray / Quit** (prompts on first close and remembers the choice), keeping tunnels running silently in the background (Windows supports left-click tray restore).
   - **Single-Instance Lock**: Acquires `~/.hopsock/hopsock.lock` on startup to prevent duplicate instances, showing a native OS error alert if HopSock is already running.
