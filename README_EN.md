@@ -22,6 +22,7 @@ A lightweight desktop multi-hop SSH proxy tool built with **Go + Wails v2**, pur
   - Each hop independently supports **Password** (including Keyboard-Interactive) and **Private Key** authentication (with encrypted key Passphrase and native file picker).
   - Built-in `keepalive@openssh.com` heartbeats (default: 15s interval, 10s timeout, 3 missed probes threshold) to keep connections alive behind idle-timeout firewalls.
   - **Saved SSH Node Library**: Bookmark reusable hop nodes, quick-fill via a searchable dropdown (alias-first display), and manage nodes (create, edit custom aliases, delete) in a dedicated modal; updating a linked node automatically syncs all referencing hops across tunnels with AES-256-GCM encrypted credentials.
+  - **Chained Hop Connectivity Probe**: Each hop card includes a **Test** button that sequentially verifies reachability and authentication from Hop #1 up to the target hop (8s timeout per hop, zero local port usage), displaying total RTT or pinpointing the exact failing hop and cause.
 
 - **Concurrent Multi-Tunnel & Port Routing**
   - Create and run multiple isolated tunnels simultaneously, each with its own listen address (`127.0.0.1` localhost-only or `0.0.0.0` LAN-exposed), local port, and proxy protocol.
@@ -34,7 +35,7 @@ A lightweight desktop multi-hop SSH proxy tool built with **Go + Wails v2**, pur
   - Passwords and private key passphrases are encrypted at rest with **AES-256-GCM** (`enc:v1:` prefix) using a key derived from the local machine fingerprint (`machineid` + SHA-256), without mutating in-memory plaintext copies.
 
 - **Lightweight Native Desktop Experience**
-  - Compact `380 × 650` dual-theme glassmorphic frameless window powered by offline-bundled HTML5 + Tailwind CSS + Alpine.js with zero Node.js runtime dependency.
+  - Compact `380 × 650` dual-theme glassmorphic frameless window with high-contrast theme-aware scrollbars, powered by offline-bundled HTML5 + Tailwind CSS + Alpine.js with zero Node.js runtime dependency.
   - **Synced RTT Latency & Status Indicators**: Reuses KeepAlive heartbeats to measure last-hop RTT (`< 100ms` emerald / `100–300ms` amber / `> 300ms` rose pulsing dots), syncing tab indicators, dropdown dots, and the bottom-left status dot in real time; click the badge to ping immediately.
   - **Cross-Platform System Tray & Close Action**: Standard OS minimize keeps the window in the taskbar/Dock; closing the window can be configured as **Ask / Minimize to Tray / Quit** (prompts on first close and remembers the choice), keeping tunnels running silently in the background (Windows supports left-click tray restore).
   - **Single-Instance Lock**: Acquires `~/.hopsock/hopsock.lock` on startup to prevent duplicate instances, showing a native OS error alert if HopSock is already running.

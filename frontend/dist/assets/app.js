@@ -117,6 +117,12 @@ const I18N = {
     savedHostSynced: "已同步更新 {count} 处关联跳板",
     savedHostDeleted: "已从节点库移除（保留当前跳板配置）",
     fillHostFirst: "请先填写主机 IP / 域名后再收藏",
+    probeBtn: "拨测",
+    probingBtn: "拨测中...",
+    probeTip: "从第 1 跳链式拨测至此节点",
+    probeSuccessText: "连通正常",
+    probeFailedDefault: "拨测失败",
+    probeMissingHost: "请先填写第 {index} 跳主机地址",
     hostManagerTitle: "SSH 跳板节点管理",
     newHostBtn: "新建节点",
     editHostTitle: "编辑节点",
@@ -256,6 +262,12 @@ const I18N = {
     savedHostSynced: "Synced {count} linked hop(s)",
     savedHostDeleted: "Removed from library (hop fields kept)",
     fillHostFirst: "Enter Host IP / Domain before saving",
+    probeBtn: "Test",
+    probingBtn: "Testing...",
+    probeTip: "Test chained SSH connectivity up to this hop",
+    probeSuccessText: "Reachable",
+    probeFailedDefault: "Probe failed",
+    probeMissingHost: "Enter host address for hop #{index} first",
     hostManagerTitle: "Manage SSH Nodes",
     newHostBtn: "New Node",
     editHostTitle: "Edit Node",
@@ -331,6 +343,7 @@ document.addEventListener("alpine:init", () => {
     copiedTip: false,
     pinging: false,
     showSecrets: {},
+    hopProbes: {},
     saveTimer: null,
     suppressAutoSave: false,
     updateModalOpen: false,
@@ -839,6 +852,7 @@ document.addEventListener("alpine:init", () => {
     selectTunnel(id) {
       this.closeHostPicker();
       this.aliasModalHopIndex = null;
+      this.clearAllHopProbes();
       if (this.config.active_id === id) {
         this.scrollActiveTabIntoView(id);
         return;
@@ -1017,6 +1031,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     scheduleSave() {
+      this.clearFinishedHopProbes();
       if (this.suppressAutoSave) return;
       if (this.saveTimer) {
         clearTimeout(this.saveTimer);
@@ -1086,6 +1101,10 @@ document.addEventListener("alpine:init", () => {
 
     removeHop(index) {
       if (this.isLocked || this.activeTunnel.hops.length <= 1) return;
+      const removed = this.activeTunnel.hops[index];
+      if (removed && removed.id) {
+        this.clearHopProbe(removed.id);
+      }
       this.activeTunnel.hops.splice(index, 1);
       this.scheduleSave();
     },
@@ -1095,11 +1114,126 @@ document.addEventListener("alpine:init", () => {
       const hops = this.activeTunnel.hops;
       const target = index + delta;
       if (target < 0 || target >= hops.length) return;
+      this.clearFinishedHopProbes();
       const copy = [...hops];
       const [item] = copy.splice(index, 1);
       copy.splice(target, 0, item);
       this.activeTunnel.hops = copy;
       this.scheduleSave();
+    },
+
+    getHopProbe(hopId) {
+      return (hopId && this.hopProbes[hopId]) || null;
+    },
+
+    isHopProbing(hopId) {
+      const p = this.getHopProbe(hopId);
+      return !!(p && p.status === "probing");
+    },
+
+    clearHopProbe(hopId) {
+      if (!hopId || !this.hopProbes[hopId]) return;
+      if (this.hopProbes[hopId].timer) {
+        clearTimeout(this.hopProbes[hopId].timer);
+      }
+      const next = { ...this.hopProbes };
+      delete next[hopId];
+      this.hopProbes = next;
+    },
+
+    clearFinishedHopProbes() {
+      let changed = false;
+      const next = { ...this.hopProbes };
+      for (const [id, item] of Object.entries(next)) {
+        if (item && item.status !== "probing") {
+          if (item.timer) clearTimeout(item.timer);
+          delete next[id];
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.hopProbes = next;
+      }
+    },
+
+    clearAllHopProbes() {
+      for (const item of Object.values(this.hopProbes)) {
+        if (item && item.timer) clearTimeout(item.timer);
+      }
+      this.hopProbes = {};
+    },
+
+    async probeHop(idx) {
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.TestHopConnectivity) return;
+      const hops = this.activeTunnel && this.activeTunnel.hops;
+      if (!hops || idx < 0 || idx >= hops.length) return;
+      const targetHop = hops[idx];
+      if (!targetHop || !targetHop.id) return;
+      if (this.isHopProbing(targetHop.id)) return;
+
+      for (let i = 0; i <= idx; i++) {
+        if (!(hops[i].host || "").trim()) {
+          const msg = this.t("probeMissingHost", { index: i + 1 });
+          this.clearHopProbe(targetHop.id);
+          this.hopProbes = {
+            ...this.hopProbes,
+            [targetHop.id]: { status: "error", latencyMs: -1, errorMsg: msg, timer: null },
+          };
+          this.showStatusNotice(msg, 4500);
+          return;
+        }
+      }
+
+      this.clearHopProbe(targetHop.id);
+      this.hopProbes = {
+        ...this.hopProbes,
+        [targetHop.id]: { status: "probing", latencyMs: -1, errorMsg: "", timer: null },
+      };
+
+      const payloadHops = hops.slice(0, idx + 1).map((h, i) => ({
+        id: h.id || `hop-probe-${i + 1}`,
+        saved_host_id: (h.saved_host_id || "").trim(),
+        host: (h.host || "").trim(),
+        port: Math.max(1, Math.min(65535, parseInt(h.port, 10) || 22)),
+        username: (h.username || "root").trim() || "root",
+        authType: h.authType === "key" ? "key" : "password",
+        password: h.password || "",
+        keyPath: (h.keyPath || "").trim(),
+        passphrase: h.passphrase || "",
+      }));
+
+      try {
+        const res = await window.go.main.App.TestHopConnectivity(payloadHops, idx);
+        const stillExists = (this.activeTunnel && this.activeTunnel.hops || []).some((h) => h.id === targetHop.id);
+        if (!stillExists) {
+          this.clearHopProbe(targetHop.id);
+          return;
+        }
+        if (res && res.success) {
+          const latencyMs = typeof res.latency_ms === "number" ? res.latency_ms : 0;
+          const timer = setTimeout(() => {
+            this.clearHopProbe(targetHop.id);
+          }, 5000);
+          this.hopProbes = {
+            ...this.hopProbes,
+            [targetHop.id]: { status: "success", latencyMs, errorMsg: "", timer },
+          };
+        } else {
+          const errorMsg = (res && res.error_msg) || this.t("probeFailedDefault");
+          this.hopProbes = {
+            ...this.hopProbes,
+            [targetHop.id]: { status: "error", latencyMs: -1, errorMsg, timer: null },
+          };
+          this.showStatusNotice(errorMsg, 5000);
+        }
+      } catch (err) {
+        const errorMsg = String(err || this.t("probeFailedDefault"));
+        this.hopProbes = {
+          ...this.hopProbes,
+          [targetHop.id]: { status: "error", latencyMs: -1, errorMsg, timer: null },
+        };
+        this.showStatusNotice(errorMsg, 5000);
+      }
     },
 
     setAuthType(hop, type) {

@@ -329,3 +329,30 @@ func TestBeforeCloseActionHandling(t *testing.T) {
 		t.Fatalf("expected isQuitting=true to bypass tray intercept and allow close")
 	}
 }
+
+func TestHopConnectivityBinding(t *testing.T) {
+	h1, p1 := startAppTestSSH(t, "u1", "pw1")
+	app := NewApp()
+
+	// 越界索引应安全返回失败结果
+	badRes, err := app.TestHopConnectivity(nil, 0)
+	if err != nil || badRes == nil || badRes.Success || badRes.ErrorMsg == "" {
+		t.Fatalf("expected invalid index ProbeResult error, got res=%+v err=%v", badRes, err)
+	}
+
+	// 单跳拨测成功
+	okRes, err := app.TestHopConnectivity([]config.HopConfig{
+		{ID: "h1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+	}, 0)
+	if err != nil || okRes == nil || !okRes.Success || okRes.LatencyMs < 0 {
+		t.Fatalf("expected TestHopConnectivity success, got res=%+v err=%v", okRes, err)
+	}
+
+	// 密码错误应返回失败详情
+	failRes, err := app.TestHopConnectivity([]config.HopConfig{
+		{ID: "h1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "wrong"},
+	}, 0)
+	if err != nil || failRes == nil || failRes.Success || !strings.Contains(failRes.ErrorMsg, "认证失败") {
+		t.Fatalf("expected auth failure ProbeResult, got res=%+v err=%v", failRes, err)
+	}
+}

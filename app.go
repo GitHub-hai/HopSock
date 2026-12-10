@@ -61,6 +61,13 @@ type GlobalStatus struct {
 	GlobalLogs   []LogEntry              `json:"globalLogs"`
 }
 
+// ProbeResult 描述单次链式 SSH 拨测结果。
+type ProbeResult struct {
+	Success   bool   `json:"success"`
+	LatencyMs int64  `json:"latency_ms"`
+	ErrorMsg  string `json:"error_msg"`
+}
+
 // TunnelInstance 维护单条隧道独立隔离的运行时资源与状态。
 type TunnelInstance struct {
 	mu           sync.Mutex
@@ -745,6 +752,56 @@ func (a *App) PingTunnel(tunnelID string) (int64, error) {
 	}
 	a.updateTunnelLatency(inst, token, rttMs)
 	return rttMs, nil
+}
+
+// TestHopConnectivity 从第 1 跳按顺序链式拨测直至 targetIndex 节点（不占用本地端口，不干扰运行中隧道）。
+func (a *App) TestHopConnectivity(hops []config.HopConfig, targetIndex int) (*ProbeResult, error) {
+	if len(hops) == 0 || targetIndex < 0 || targetIndex >= len(hops) {
+		return &ProbeResult{
+			Success:   false,
+			LatencyMs: -1,
+			ErrorMsg:  "无效的跳板索引",
+		}, nil
+	}
+
+	chainHops := make([]config.HopConfig, targetIndex+1)
+	copy(chainHops, hops[:targetIndex+1])
+
+	baseCtx := a.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+
+	latencyMs, err := sshchain.Probe(baseCtx, chainHops, 8*time.Second)
+
+	a.mu.Lock()
+	activeID := a.cfg.ActiveID
+	activeInst := a.instances[activeID]
+	a.mu.Unlock()
+
+	if err != nil {
+		msg := err.Error()
+		if activeInst != nil {
+			a.appendTunnelLog(activeInst, "error", fmt.Sprintf("[拨测 #%d] %s", targetIndex+1, msg))
+		} else {
+			a.appendGlobalLog("error", fmt.Sprintf("[拨测 #%d] %s", targetIndex+1, msg))
+		}
+		return &ProbeResult{
+			Success:   false,
+			LatencyMs: -1,
+			ErrorMsg:  msg,
+		}, nil
+	}
+
+	if activeInst != nil {
+		a.appendTunnelLog(activeInst, "success", fmt.Sprintf("[拨测 #%d] 链式连通正常 (%dms)", targetIndex+1, latencyMs))
+	} else {
+		a.appendGlobalLog("success", fmt.Sprintf("[拨测 #%d] 链式连通正常 (%dms)", targetIndex+1, latencyMs))
+	}
+	return &ProbeResult{
+		Success:   true,
+		LatencyMs: latencyMs,
+	}, nil
 }
 
 func (a *App) pingInstanceOnce(inst *TunnelInstance, token uint64) {

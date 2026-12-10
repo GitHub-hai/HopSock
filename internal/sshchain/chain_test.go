@@ -310,4 +310,44 @@ func TestKeepAliveRTTCallbackAndPing(t *testing.T) {
 	}
 }
 
+func TestProbeMultiHopSuccessAndErrorReporting(t *testing.T) {
+	hop1 := startTestSSHServer(t, "u1", "pw1", nil)
+	hop2 := startTestSSHServer(t, "u2", "pw2", nil)
+	h1, p1 := splitHostPort(t, hop1.addr)
+	h2, p2 := splitHostPort(t, hop2.addr)
+
+	// 2 级链式拨测成功
+	rttMs, err := Probe(context.Background(), []config.HopConfig{
+		{ID: "1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+		{ID: "2", Host: h2, Port: p2, Username: "u2", AuthType: config.AuthPassword, Password: "pw2"},
+	}, 3*time.Second)
+	if err != nil || rttMs < 0 {
+		t.Fatalf("expected Probe 2-hop success, got rtt=%d err=%v", rttMs, err)
+	}
+
+	// 第 2 跳密码错误应精准定位到第 2 跳认证失败
+	_, err = Probe(context.Background(), []config.HopConfig{
+		{ID: "1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+		{ID: "2", Host: h2, Port: p2, Username: "u2", AuthType: config.AuthPassword, Password: "wrong"},
+	}, 3*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "第 2 跳") || !strings.Contains(err.Error(), "认证失败") {
+		t.Fatalf("expected hop 2 auth failure message, got: %v", err)
+	}
+
+	// 第 1 跳不可达应精准定位到第 1 跳
+	deadLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	deadHost, deadPort := splitHostPort(t, deadLn.Addr().String())
+	_ = deadLn.Close()
+
+	_, err = Probe(context.Background(), []config.HopConfig{
+		{ID: "1", Host: deadHost, Port: deadPort, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+	}, 2*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "第 1 跳") {
+		t.Fatalf("expected hop 1 failure message, got: %v", err)
+	}
+}
+
 var _ = binary.BigEndian
