@@ -486,3 +486,67 @@ func TestCloseActionPersistenceAndBackwardCompat(t *testing.T) {
 		t.Fatalf("expected invalid CloseAction normalized to %q, got %q", CloseActionAsk, reloaded.CloseAction)
 	}
 }
+
+func TestWindowStatePersistenceAndBackwardCompat(t *testing.T) {
+	origProvider := keyProvider
+	defer func() { keyProvider = origProvider }()
+	keyProvider = func() ([]byte, error) {
+		sum := sha256.Sum256([]byte("window-state-test-device"))
+		return sum[:], nil
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".hopsock", "hopsock.json")
+
+	// 文件不存在时 PeekWindowStateFromFile 应返回 380x650, false
+	w, h, maxFlag := PeekWindowStateFromFile(path)
+	if w != DefaultWindowWidth || h != DefaultWindowHeight || maxFlag {
+		t.Fatalf("expected default peek (380, 650, false), got (%d, %d, %v)", w, h, maxFlag)
+	}
+
+	// 老配置缺省 window_* 字段时应向后兼容回退为 380x650 且 WindowMaximized=false
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	legacyJSON := `{"active_id":"t1","tunnels":[{"id":"t1","name":"老配置","listenAddr":"127.0.0.1","listenPort":10808,"protocol":"mixed","hops":[{"id":"h1","host":"10.0.0.1","port":22,"username":"root","authType":"password","password":"pw"}]}]}`
+	if err := os.WriteFile(path, []byte(legacyJSON), 0o600); err != nil {
+		t.Fatalf("write legacy json: %v", err)
+	}
+
+	loaded, _, err := LoadWithMigration(path, "")
+	if err != nil {
+		t.Fatalf("LoadWithMigration failed: %v", err)
+	}
+	if loaded.WindowWidth != DefaultWindowWidth || loaded.WindowHeight != DefaultWindowHeight || loaded.WindowMaximized {
+		t.Fatalf("expected legacy window fallback (380, 650, false), got (%d, %d, %v)", loaded.WindowWidth, loaded.WindowHeight, loaded.WindowMaximized)
+	}
+
+	// 保存自定义尺寸与最大化标记并只读读取验证
+	loaded.WindowWidth = 640
+	loaded.WindowHeight = 920
+	loaded.WindowMaximized = true
+	if err := SaveToFile(path, loaded); err != nil {
+		t.Fatalf("SaveToFile failed: %v", err)
+	}
+
+	pw, ph, pmax := PeekWindowStateFromFile(path)
+	if pw != 640 || ph != 920 || !pmax {
+		t.Fatalf("expected peek (640, 920, true), got (%d, %d, %v)", pw, ph, pmax)
+	}
+
+	// 过小尺寸应钳位至 MinWindowWidth x MinWindowHeight (380x650)
+	loaded.WindowWidth = 200
+	loaded.WindowHeight = 300
+	loaded.Normalize()
+	if loaded.WindowWidth != MinWindowWidth || loaded.WindowHeight != MinWindowHeight {
+		t.Fatalf("expected clamped size (%d, %d), got (%d, %d)", MinWindowWidth, MinWindowHeight, loaded.WindowWidth, loaded.WindowHeight)
+	}
+
+	// 超宽尺寸应钳位至 MaxWindowWidth (900)
+	loaded.WindowWidth = 1400
+	loaded.WindowHeight = 720
+	loaded.Normalize()
+	if loaded.WindowWidth != MaxWindowWidth || loaded.WindowHeight != 720 {
+		t.Fatalf("expected clamped max width (%d, 720), got (%d, %d)", MaxWindowWidth, loaded.WindowWidth, loaded.WindowHeight)
+	}
+}

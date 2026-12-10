@@ -16,6 +16,8 @@ const I18N = {
     switchToDarkTip: "切换为深色主题",
     minimiseToTrayTip: "最小化到系统托盘",
     minimiseWindowTip: "最小化",
+    maximiseWindowTip: "最大化",
+    restoreWindowTip: "还原窗口",
     closeAppTip: "关闭应用",
     settingsCloseActionLabel: "关闭按钮行为",
     closeActionAsk: "每次询问",
@@ -161,6 +163,8 @@ const I18N = {
     switchToDarkTip: "Switch to Dark Mode",
     minimiseToTrayTip: "Minimize to system tray",
     minimiseWindowTip: "Minimize",
+    maximiseWindowTip: "Maximize",
+    restoreWindowTip: "Restore",
     closeAppTip: "Quit HopSock",
     settingsCloseActionLabel: "Close Action",
     closeActionAsk: "Ask",
@@ -363,6 +367,9 @@ document.addEventListener("alpine:init", () => {
     statusNotice: "",
     statusNoticeTimer: null,
     closeConfirmModalOpen: false,
+    isMaximized: false,
+    windowResizeTimer: null,
+    windowStateSyncTimer: null,
     hostManagerOpen: false,
     hostManagerSearch: "",
     hostManagerEditingId: null,
@@ -373,8 +380,12 @@ document.addEventListener("alpine:init", () => {
     async init() {
       this.bindSystemThemeListener();
       await this.loadInitialData();
+      this.bindWindowResizeListener();
 
       if (window.runtime && window.runtime.EventsOn) {
+        window.runtime.EventsOn("window:maximized", (flag) => {
+          this.applyMaximizedState(!!flag);
+        });
         window.runtime.EventsOn("app:confirm-close", () => {
           this.openCloseConfirmModal();
         });
@@ -423,12 +434,14 @@ document.addEventListener("alpine:init", () => {
         return;
       }
       try {
-        const [cfg, gs, ver, repo] = await Promise.all([
+        const [cfg, gs, ver, repo, isMax] = await Promise.all([
           window.go.main.App.GetConfig(),
           window.go.main.App.GetAllStatus(),
           window.go.main.App.GetVersion ? window.go.main.App.GetVersion() : Promise.resolve("dev"),
           window.go.main.App.GetRepoURL ? window.go.main.App.GetRepoURL() : Promise.resolve("https://github.com/GitHub-hai/HopSock"),
+          window.go.main.App.IsWindowMaximised ? window.go.main.App.IsWindowMaximised() : Promise.resolve(false),
         ]);
+        this.applyMaximizedState(!!isMax);
         if (ver) {
           this.version = ver;
         }
@@ -1867,6 +1880,57 @@ document.addEventListener("alpine:init", () => {
       if (window.runtime && window.runtime.Quit) {
         window.runtime.Quit();
       }
+    },
+
+    applyMaximizedState(maximized) {
+      this.isMaximized = !!maximized;
+      if (window.wails && window.wails.flags) {
+        window.wails.flags.enableResize = !this.isMaximized;
+        if (this.isMaximized) {
+          window.wails.flags.resizeEdge = undefined;
+          document.documentElement.style.cursor = "";
+        }
+      }
+    },
+
+    bindWindowResizeListener() {
+      window.addEventListener("resize", () => {
+        if (this.windowStateSyncTimer) {
+          clearTimeout(this.windowStateSyncTimer);
+        }
+        this.windowStateSyncTimer = setTimeout(async () => {
+          this.windowStateSyncTimer = null;
+          if (window.go && window.go.main && window.go.main.App && window.go.main.App.SyncWindowState) {
+            try {
+              const isMax = await window.go.main.App.SyncWindowState();
+              this.applyMaximizedState(!!isMax);
+            } catch (_) {}
+          }
+        }, 500);
+      });
+    },
+
+    async toggleMaximiseWindow() {
+      if (window.go && window.go.main && window.go.main.App && window.go.main.App.ToggleMaximiseWindow) {
+        try {
+          const isMax = await window.go.main.App.ToggleMaximiseWindow();
+          this.applyMaximizedState(!!isMax);
+        } catch (err) {
+          console.error("切换最大化失败:", err);
+        }
+        return;
+      }
+      if (window.runtime && window.runtime.WindowToggleMaximise) {
+        window.runtime.WindowToggleMaximise();
+      }
+    },
+
+    handleHeaderDblClick(event) {
+      const target = event && event.target;
+      if (target && target.closest && target.closest("button, a, input, select, textarea, [data-no-dblclick]")) {
+        return;
+      }
+      this.toggleMaximiseWindow();
     },
 
     minimiseWindow() {

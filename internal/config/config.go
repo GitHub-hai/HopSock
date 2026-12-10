@@ -47,6 +47,15 @@ const (
 	CloseActionQuit = "quit"
 )
 
+// 默认窗口尺寸与最小/最大尺寸限制。
+const (
+	DefaultWindowWidth  = 380
+	DefaultWindowHeight = 650
+	MinWindowWidth      = 380
+	MinWindowHeight     = 650
+	MaxWindowWidth      = 900
+)
+
 // HopConfig 描述单个 SSH 跳板节点配置。
 type HopConfig struct {
 	ID          string   `json:"id"`
@@ -85,12 +94,15 @@ type TunnelConfig struct {
 
 // AppConfig 描述 HopSock 全局多隧道配置。
 type AppConfig struct {
-	Language    string         `json:"language,omitempty"`
-	Theme       string         `json:"theme"`
-	CloseAction string         `json:"close_action"`
-	ActiveID    string         `json:"active_id"`
-	Tunnels     []TunnelConfig `json:"tunnels"`
-	SavedHosts  []SavedHost    `json:"saved_hosts"`
+	Language        string         `json:"language,omitempty"`
+	Theme           string         `json:"theme"`
+	CloseAction     string         `json:"close_action"`
+	WindowWidth     int            `json:"window_width"`
+	WindowHeight    int            `json:"window_height"`
+	WindowMaximized bool           `json:"window_maximized"`
+	ActiveID        string         `json:"active_id"`
+	Tunnels         []TunnelConfig `json:"tunnels"`
+	SavedHosts      []SavedHost    `json:"saved_hosts"`
 }
 
 // LoadWarning 记录配置加载过程中遇到的非致命告警（如跨设备凭据解密失败）。
@@ -120,12 +132,15 @@ var saveMu sync.Mutex
 // Clone 返回 AppConfig 的完整深拷贝，确保加密序列化过程不污染内存明文副本。
 func (c AppConfig) Clone() AppConfig {
 	out := AppConfig{
-		Language:    c.Language,
-		Theme:       c.Theme,
-		CloseAction: c.CloseAction,
-		ActiveID:    c.ActiveID,
-		Tunnels:     make([]TunnelConfig, len(c.Tunnels)),
-		SavedHosts:  make([]SavedHost, len(c.SavedHosts)),
+		Language:        c.Language,
+		Theme:           c.Theme,
+		CloseAction:     c.CloseAction,
+		WindowWidth:     c.WindowWidth,
+		WindowHeight:    c.WindowHeight,
+		WindowMaximized: c.WindowMaximized,
+		ActiveID:        c.ActiveID,
+		Tunnels:         make([]TunnelConfig, len(c.Tunnels)),
+		SavedHosts:      make([]SavedHost, len(c.SavedHosts)),
 	}
 	copy(out.SavedHosts, c.SavedHosts)
 	for i, t := range c.Tunnels {
@@ -201,10 +216,13 @@ func DefaultTunnel(index, port int) TunnelConfig {
 func DefaultConfig() AppConfig {
 	t := DefaultTunnel(1, 10808)
 	return AppConfig{
-		Language:   LangZH,
-		ActiveID:   t.ID,
-		Tunnels:    []TunnelConfig{t},
-		SavedHosts: []SavedHost{},
+		Language:        LangZH,
+		WindowWidth:     DefaultWindowWidth,
+		WindowHeight:    DefaultWindowHeight,
+		WindowMaximized: false,
+		ActiveID:        t.ID,
+		Tunnels:         []TunnelConfig{t},
+		SavedHosts:      []SavedHost{},
 	}
 }
 
@@ -302,22 +320,74 @@ func NormalizeCloseAction(action string) string {
 	}
 }
 
+// NormalizeWindowSize 规范化普通窗口尺寸：缺省回退默认 380×650，过小时钳位至 380×650，宽度上限 900。
+func NormalizeWindowSize(width, height int) (int, int) {
+	if width <= 0 {
+		width = DefaultWindowWidth
+	} else if width < MinWindowWidth {
+		width = MinWindowWidth
+	} else if width > MaxWindowWidth {
+		width = MaxWindowWidth
+	}
+	if height <= 0 {
+		height = DefaultWindowHeight
+	} else if height < MinWindowHeight {
+		height = MinWindowHeight
+	}
+	return width, height
+}
+
+// PeekWindowState 只读读取 ~/.hopsock/hopsock.json 中的窗口尺寸与最大化标记（不解密、不迁移、不写入），供启动 Wails 前初始化窗口尺寸。
+func PeekWindowState() (width, height int, maximized bool) {
+	path, err := ConfigPath()
+	if err != nil {
+		return DefaultWindowWidth, DefaultWindowHeight, false
+	}
+	return PeekWindowStateFromFile(path)
+}
+
+// PeekWindowStateFromFile 从指定配置文件只读解析窗口尺寸与最大化状态，缺失或异常时安全回退默认值。
+func PeekWindowStateFromFile(path string) (width, height int, maximized bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return DefaultWindowWidth, DefaultWindowHeight, false
+	}
+	var partial struct {
+		WindowWidth     int  `json:"window_width"`
+		WindowHeight    int  `json:"window_height"`
+		WindowMaximized bool `json:"window_maximized"`
+	}
+	if err := json.Unmarshal(raw, &partial); err != nil {
+		return DefaultWindowWidth, DefaultWindowHeight, false
+	}
+	w, h := NormalizeWindowSize(partial.WindowWidth, partial.WindowHeight)
+	return w, h, partial.WindowMaximized
+}
+
 // Normalize 对全局多隧道配置及常用节点库进行规范化、ID 去重及 ActiveID 兜底。
 func (c *AppConfig) Normalize() {
 	lang := NormalizeLanguage(c.Language)
 	theme := NormalizeTheme(c.Theme)
 	closeAction := NormalizeCloseAction(c.CloseAction)
+	winW, winH := NormalizeWindowSize(c.WindowWidth, c.WindowHeight)
+	winMax := c.WindowMaximized
 	if len(c.Tunnels) == 0 {
 		saved := c.SavedHosts
 		*c = DefaultConfig()
 		c.Language = lang
 		c.Theme = theme
 		c.CloseAction = closeAction
+		c.WindowWidth = winW
+		c.WindowHeight = winH
+		c.WindowMaximized = winMax
 		c.SavedHosts = saved
 	} else {
 		c.Language = lang
 		c.Theme = theme
 		c.CloseAction = closeAction
+		c.WindowWidth = winW
+		c.WindowHeight = winH
+		c.WindowMaximized = winMax
 	}
 
 	if c.SavedHosts == nil {

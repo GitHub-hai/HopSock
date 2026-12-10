@@ -6,8 +6,14 @@ import (
 	"errors"
 	"os"
 
+	"hopsock/internal/config"
 	"hopsock/internal/singleinstance"
 )
+
+func peekInitialWindowSize() (int, int) {
+	w, h, _ := config.PeekWindowState()
+	return w, h
+}
 
 func acquireSingleInstanceOrExit() *singleinstance.Lock {
 	lockPath, err := singleinstance.DefaultLockPath()

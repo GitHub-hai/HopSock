@@ -8,6 +8,8 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
+
+	"hopsock/internal/config"
 )
 
 // Version 与 RepoURL 通过编译期 -ldflags "-X main.Version=... -X main.RepoURL=..." 注入。
@@ -37,19 +39,22 @@ func main() {
 }
 
 func runApp(app *App) {
+	initW, initH := peekInitialWindowSize()
 
 	err := wails.Run(&options.App{
 		Title:            "HopSock",
-		Width:            380,
-		Height:           650,
-		MinWidth:         360,
-		MinHeight:        580,
+		Width:            initW,
+		Height:           initH,
+		MinWidth:         config.MinWindowWidth,
+		MinHeight:        config.MinWindowHeight,
+		MaxWidth:         config.MaxWindowWidth,
 		Frameless:        true,
 		BackgroundColour: &options.RGBA{R: 9, G: 13, B: 22, A: 255},
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
 		OnStartup:     app.startup,
+		OnDomReady:    app.domReady,
 		OnBeforeClose: app.beforeClose,
 		OnShutdown:    app.shutdown,
 		Bind: []interface{}{

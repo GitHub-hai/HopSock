@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/crypto/ssh"
 
 	"hopsock/internal/config"
@@ -354,5 +355,98 @@ func TestHopConnectivityBinding(t *testing.T) {
 	}, 0)
 	if err != nil || failRes == nil || failRes.Success || !strings.Contains(failRes.ErrorMsg, "认证失败") {
 		t.Fatalf("expected auth failure ProbeResult, got res=%+v err=%v", failRes, err)
+	}
+}
+
+func TestSaveConfigPreservesWindowGeometry(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	app := NewApp()
+	app.mu.Lock()
+	app.cfg.WindowWidth = 620
+	app.cfg.WindowHeight = 880
+	app.cfg.WindowMaximized = true
+	incoming := app.cfg.Clone()
+	app.mu.Unlock()
+
+	// 模拟前端 SaveConfig 未携带窗口尺寸（零值）时，不应覆盖后端记录的尺寸与最大化状态
+	incoming.WindowWidth = 0
+	incoming.WindowHeight = 0
+	incoming.WindowMaximized = false
+	if err := app.SaveConfig(incoming); err != nil {
+		t.Fatalf("SaveConfig failed: %v", err)
+	}
+
+	got := app.GetConfig()
+	if got.WindowWidth != 620 || got.WindowHeight != 880 || !got.WindowMaximized {
+		t.Fatalf("expected preserved window geometry (620, 880, true), got (%d, %d, %v)", got.WindowWidth, got.WindowHeight, got.WindowMaximized)
+	}
+}
+
+func TestComputeMaxWindowBounds(t *testing.T) {
+	// 当前屏幕优先：1920x1080 -> 900x1032
+	sPrimary := wailsruntime.Screen{IsPrimary: true}
+	sPrimary.Size.Width = 2560
+	sPrimary.Size.Height = 1440
+	sCurrent := wailsruntime.Screen{IsCurrent: true}
+	sCurrent.Size.Width = 1920
+	sCurrent.Size.Height = 1080
+	w, h := computeMaxWindowBounds([]wailsruntime.Screen{sPrimary, sCurrent})
+	if w != 900 || h != 1032 {
+		t.Fatalf("expected (900, 1032) for current 1920x1080 screen, got (%d, %d)", w, h)
+	}
+
+	// 小屏钳位：800x600 -> 800x650（高度不低于 MinWindowHeight）
+	sw, sh := computeMaxWindowBounds([]wailsruntime.Screen{
+		{IsPrimary: true, Width: 800, Height: 600},
+	})
+	if sw != 800 || sh != config.MinWindowHeight {
+		t.Fatalf("expected clamped (800, %d), got (%d, %d)", config.MinWindowHeight, sw, sh)
+	}
+
+	// 空屏幕列表回退默认值
+	dw, dh := computeMaxWindowBounds(nil)
+	if dw != 900 || dh != 900 {
+		t.Fatalf("expected fallback (900, 900), got (%d, %d)", dw, dh)
+	}
+}
+
+func TestClampNormalWindowSize(t *testing.T) {
+	// 合法尺寸保持不变
+	w, h := clampNormalWindowSize(500, 800, 900, 1032)
+	if w != 500 || h != 800 {
+		t.Fatalf("expected (500, 800), got (%d, %d)", w, h)
+	}
+
+	// 过小钳位至 380x650
+	w, h = clampNormalWindowSize(200, 400, 900, 1032)
+	if w != config.MinWindowWidth || h != config.MinWindowHeight {
+		t.Fatalf("expected min (%d, %d), got (%d, %d)", config.MinWindowWidth, config.MinWindowHeight, w, h)
+	}
+
+	// 超宽超高钳位至 maxW x maxH
+	w, h = clampNormalWindowSize(1280, 1200, 900, 860)
+	if w != 900 || h != 860 {
+		t.Fatalf("expected max (900, 860), got (%d, %d)", w, h)
+	}
+}
+
+func TestUpdateWindowGeometryPreservesNormalSizeOnMaximize(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	app := NewApp()
+	app.mu.Lock()
+	app.cfg.WindowWidth = 540
+	app.cfg.WindowHeight = 820
+	app.cfg.WindowMaximized = false
+	app.mu.Unlock()
+
+	// 最大化时传入的尺寸仅在普通宽高缺失时兜底，不应覆盖已有普通尺寸
+	app.updateWindowGeometry(900, 1032, true, false)
+	got := app.GetConfig()
+	if got.WindowWidth != 540 || got.WindowHeight != 820 || !got.WindowMaximized {
+		t.Fatalf("expected normal size (540, 820) preserved on maximize, got (%d, %d, %v)", got.WindowWidth, got.WindowHeight, got.WindowMaximized)
 	}
 }

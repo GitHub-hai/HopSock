@@ -137,6 +137,8 @@ type App struct {
 	trayDiscItem     *systray.MenuItem
 	trayQuitItem     *systray.MenuItem
 	updating         atomic.Bool
+	windowReady      atomic.Bool
+	isMaximized      atomic.Bool
 	latestReleaseURL string
 	releaseLock      func()
 	releaseLockOnce  sync.Once
@@ -183,6 +185,7 @@ func (a *App) startup(ctx context.Context) {
 	a.configPath = meta.Path
 	a.syncInstancesLocked(cfg)
 	a.mu.Unlock()
+	a.isMaximized.Store(cfg.WindowMaximized)
 
 	if err != nil {
 		a.appendGlobalLog("warn", "加载配置异常，已回退默认配置: "+err.Error())
@@ -213,6 +216,38 @@ func (a *App) startup(ctx context.Context) {
 	a.emitGlobalStatus()
 	a.SetWindowTheme(cfg.Theme)
 	a.startTray()
+}
+
+func (a *App) domReady(ctx context.Context) {
+	a.mu.Lock()
+	shouldMaximise := a.cfg.WindowMaximized
+	savedW := a.cfg.WindowWidth
+	savedH := a.cfg.WindowHeight
+	a.mu.Unlock()
+
+	maxW, maxH := a.getMaxWindowBounds(ctx)
+	clampedW, clampedH := clampNormalWindowSize(savedW, savedH, maxW, maxH)
+
+	a.isMaximized.Store(shouldMaximise)
+	if shouldMaximise {
+		if clampedW != savedW || clampedH != savedH {
+			a.mu.Lock()
+			a.cfg.WindowWidth = clampedW
+			a.cfg.WindowHeight = clampedH
+			a.mu.Unlock()
+			a.updateWindowGeometry(0, 0, true, true)
+		}
+		a.applyMaximizedLayout(ctx)
+	} else {
+		runtime.WindowSetMinSize(ctx, config.MinWindowWidth, config.MinWindowHeight)
+		runtime.WindowSetMaxSize(ctx, maxW, maxH)
+		if clampedW != savedW || clampedH != savedH {
+			runtime.WindowSetSize(ctx, clampedW, clampedH)
+			a.updateWindowGeometry(clampedW, clampedH, false, false)
+		}
+		runtime.EventsEmit(ctx, "window:maximized", false)
+	}
+	a.windowReady.Store(true)
 }
 
 func (a *App) beforeClose(ctx context.Context) bool {
@@ -337,8 +372,14 @@ func (a *App) GetConfig() config.AppConfig {
 	return a.cfg
 }
 
-// SaveConfig 规范化并保存配置到 ~/.hopsock/hopsock.json。
+// SaveConfig 规范化并保存配置到 ~/.hopsock/hopsock.json（保留实时维护的窗口尺寸与最大化状态）。
 func (a *App) SaveConfig(cfg config.AppConfig) error {
+	a.mu.Lock()
+	cfg.WindowWidth = a.cfg.WindowWidth
+	cfg.WindowHeight = a.cfg.WindowHeight
+	cfg.WindowMaximized = a.cfg.WindowMaximized
+	a.mu.Unlock()
+
 	cfg.Normalize()
 	if err := config.Save(cfg); err != nil {
 		a.appendGlobalLog("error", "保存配置失败: "+err.Error())

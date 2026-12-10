@@ -37,8 +37,11 @@
     ></div>
 
     <!-- 融合标题栏 -->
-    <header class="drag-region relative z-40 flex h-10 shrink-0 items-center justify-between border-b border-slate-200/90 bg-white/80 px-3.5 backdrop-blur-md transition-colors duration-200 dark:border-white/[0.06] dark:bg-slate-950/60">
-      <div class="flex items-center gap-2 min-w-0">
+    <header
+      @dblclick="handleHeaderDblClick($event)"
+      class="drag-region relative z-40 flex h-10 shrink-0 items-center justify-between border-b border-slate-200/90 bg-white/80 px-3 backdrop-blur-md transition-colors duration-200 dark:border-white/[0.06] dark:bg-slate-950/60"
+    >
+      <div class="flex items-center gap-1.5 min-w-0">
         <div class="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500/15 to-emerald-500/15 ring-1 ring-slate-200 dark:from-indigo-500/30 dark:to-emerald-500/25 dark:ring-white/15">
           <svg class="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="5" cy="18" r="2.5"></circle>
@@ -48,15 +51,15 @@
             <path d="M13.8 10.2l3.4-2.4"></path>
           </svg>
         </div>
-        <div class="flex items-center gap-1.5 min-w-0">
-          <span class="text-sm font-semibold tracking-tight text-slate-800 dark:text-white">HopSock</span>
+        <div class="flex items-center gap-1 min-w-0">
+          <span class="shrink-0 text-sm font-semibold tracking-tight text-slate-800 dark:text-white">HopSock</span>
           <button
             type="button"
             @click="checkForUpdates(true)"
             :disabled="updateChecking"
             :title="t('checkUpdateTip')"
             :aria-label="t('checkUpdateTip')"
-            class="no-drag font-mono-code cursor-pointer rounded bg-slate-200/75 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 transition-colors hover:bg-indigo-500/15 hover:text-indigo-700 disabled:cursor-wait disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-white/[0.06] dark:text-slate-400 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200 dark:focus-visible:ring-indigo-400"
+            class="no-drag font-mono-code shrink-0 whitespace-nowrap cursor-pointer rounded bg-slate-200/75 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 transition-colors hover:bg-indigo-500/15 hover:text-indigo-700 disabled:cursor-wait disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-white/[0.06] dark:text-slate-400 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200 dark:focus-visible:ring-indigo-400"
             x-text="version"
           ></button>
           <button
@@ -73,7 +76,7 @@
         </div>
       </div>
 
-      <div class="no-drag flex items-center gap-1 shrink-0">
+      <div data-no-dblclick class="no-drag flex items-center gap-0.5 shrink-0">
         <!-- 设置按钮与下拉菜单 -->
         <div
           @click.outside="settingsOpen = false"
@@ -237,6 +240,23 @@
         </button>
         <button
           type="button"
+          @click="toggleMaximiseWindow"
+          :title="isMaximized ? t('restoreWindowTip') : t('maximiseWindowTip')"
+          :aria-label="isMaximized ? t('restoreWindowTip') : t('maximiseWindowTip')"
+          class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-200/75 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-indigo-400"
+        >
+          <!-- 未最大化：方框图标 -->
+          <svg x-show="!isMaximized" class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+          </svg>
+          <!-- 已最大化：双框还原图标 -->
+          <svg x-show="isMaximized" class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="8" width="12" height="12" rx="1.5"></rect>
+            <path d="M8 8V5.5A1.5 1.5 0 019.5 4h9A1.5 1.5 0 0120 5.5v9a1.5 1.5 0 01-1.5 1.5H16"></path>
+          </svg>
+        </button>
+        <button
+          type="button"
           @click="quitWindow"
           :title="t('closeAppTip')"
           :aria-label="t('closeAppTip')"
@@ -253,8 +273,9 @@
     <nav
       @click.outside="if (!isDraggingTunnel) tunnelMenuOpen = false"
       @keydown.escape.window="tunnelMenuOpen = false"
-      class="relative z-30 flex h-9 shrink-0 items-center gap-1.5 border-b border-slate-200/90 bg-slate-100/80 px-2.5 transition-colors duration-200 dark:border-white/[0.06] dark:bg-slate-950/45"
+      class="relative z-30 h-9 shrink-0 border-b border-slate-200/90 bg-slate-100/80 px-2.5 transition-colors duration-200 dark:border-white/[0.06] dark:bg-slate-950/45"
     >
+      <div class="relative mx-auto flex h-full w-full max-w-[960px] items-center gap-1.5">
       <!-- 左侧：可横向滑动胶囊标签区 -->
       <div
         x-ref="tabScroll"
@@ -405,10 +426,11 @@
           </template>
         </div>
       </div>
+      </div>
     </nav>
 
     <!-- 顶部控制区：当前隧道配置 + 超大主控按钮 -->
-    <section class="relative z-10 shrink-0 space-y-2 px-3.5 pt-2.5 pb-2">
+    <section class="relative z-10 mx-auto w-full max-w-[960px] shrink-0 space-y-2 px-3 pt-2.5 pb-2">
       <div class="glass-card rounded-xl p-2.5 space-y-2">
         <!-- 备注名 + 复制 / 导出 / 导入 / 删除 -->
         <div class="flex items-center gap-1">
@@ -586,7 +608,7 @@
     </section>
 
     <!-- 中部核心区：可滚动的多级 SSH 跳板列表 -->
-    <main class="relative z-10 flex flex-1 min-h-0 flex-col px-3.5">
+    <main class="relative z-10 mx-auto flex w-full max-w-[960px] flex-1 min-h-0 flex-col px-3">
       <div class="mb-1.5 flex items-center justify-between px-0.5 text-[11px] text-slate-500 dark:text-slate-400">
         <div class="flex items-center gap-1.5 min-w-0">
           <span class="font-medium text-slate-700 shrink-0 dark:text-slate-300" x-text="t('sshHopChain')"></span>
@@ -595,13 +617,13 @@
         <span class="truncate text-[10px] text-slate-400 dark:text-slate-500" x-text="isLocked ? t('lockedTip') : t('autoSaveTip')"></span>
       </div>
 
-      <div x-ref="hopList" class="custom-scroll flex-1 min-h-0 space-y-2 overflow-y-auto pr-1.5 pb-2.5">
+      <div x-ref="hopList" class="custom-scroll flex-1 min-h-0 space-y-2 overflow-y-auto pr-1 pb-2.5">
         <template x-for="(hop, idx) in activeTunnel.hops" :key="hop.id">
-          <div class="glass-card rounded-xl p-2.5 space-y-2">
-            <div class="flex items-center justify-between gap-1.5">
-              <div class="flex items-center gap-1.5 min-w-0">
+          <div class="glass-card rounded-xl px-2 py-2.5 space-y-2">
+            <div class="flex items-center justify-between gap-1">
+              <div class="flex items-center gap-1 min-w-0">
                 <span
-                  class="flex h-5 shrink-0 items-center justify-center rounded-md px-1.5 font-mono-code text-[11px] font-semibold"
+                  class="flex h-5 shrink-0 items-center justify-center rounded-md px-1 font-mono-code text-[10.5px] font-semibold"
                   :class="isConnected
                     ? 'bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/35 dark:bg-emerald-500/20 dark:text-emerald-300'
                     : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-500/20 dark:text-indigo-300 dark:ring-indigo-500/35'"
@@ -629,16 +651,16 @@
                   :disabled="isHopProbing(hop.id)"
                   :title="t('probeTip')"
                   :aria-label="t('probeTip')"
-                  class="mr-0.5 flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[10px] font-medium ring-1 transition-colors disabled:cursor-wait disabled:opacity-70"
+                  class="flex h-6 shrink-0 whitespace-nowrap cursor-pointer items-center gap-0.5 rounded-md px-1.5 text-[10px] font-medium ring-1 transition-colors disabled:cursor-wait disabled:opacity-70"
                   :class="isHopProbing(hop.id)
                     ? 'bg-amber-500/15 text-amber-700 ring-amber-400/50 dark:text-amber-300'
                     : 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/30 hover:bg-emerald-500/20 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-400/30 dark:hover:bg-emerald-500/25'"
                 >
-                  <svg x-show="isHopProbing(hop.id)" class="h-3 w-3 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <svg x-show="isHopProbing(hop.id)" class="h-2.5 w-2.5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                     <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
                     <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path>
                   </svg>
-                  <svg x-show="!isHopProbing(hop.id)" class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg x-show="!isHopProbing(hop.id)" class="h-2.5 w-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M5 12.55a11 11 0 0114.08 0"></path>
                     <path d="M8.53 16.11a6 6 0 016.95 0"></path>
                     <line x1="12" y1="20" x2="12.01" y2="20"></line>
@@ -652,13 +674,13 @@
                   @click.stop="openHostPicker($event, idx)"
                   :disabled="isLocked"
                   :title="getHopSavedAlias(hop) ? `${getHopSavedAlias(hop)} (${formatHopEndpoint(hop)})` : t('savedHostsBtn')"
-                  class="mr-0.5 flex h-6 max-w-[82px] cursor-pointer items-center gap-0.5 rounded-md px-1.5 text-[10px] font-medium ring-1 transition-colors disabled:cursor-not-allowed disabled:opacity-35"
+                  class="flex h-6 max-w-[74px] shrink-0 whitespace-nowrap cursor-pointer items-center gap-0.5 rounded-md px-1.5 text-[10px] font-medium ring-1 transition-colors disabled:cursor-not-allowed disabled:opacity-35"
                   :class="getHopSavedAlias(hop)
                     ? 'bg-indigo-50 text-indigo-700 ring-indigo-200 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:text-indigo-200 dark:ring-indigo-400/35 dark:hover:bg-indigo-500/25'
                     : 'bg-slate-100 text-slate-600 ring-slate-200/80 hover:bg-indigo-50 hover:text-indigo-700 dark:bg-white/[0.05] dark:text-slate-300 dark:ring-white/10 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200'"
                 >
                   <span class="truncate" x-text="t('savedHostsBtn')"></span>
-                  <svg class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg class="h-2.5 w-2.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M6 9l6 6 6-6"></path>
                   </svg>
                 </button>
@@ -670,7 +692,7 @@
                   :disabled="isLocked"
                   :title="isHopModifiedFromSavedHost(hop) ? t('updateSyncHostTip') : (isHopLinked(hop) ? t('savedHostBadgeTip') : t('saveHostTip'))"
                   :aria-label="isHopModifiedFromSavedHost(hop) ? t('updateSyncHostTip') : t('saveHostTip')"
-                  class="flex h-6 w-5 cursor-pointer items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-35"
+                  class="flex h-6 w-[19px] cursor-pointer items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-35"
                   :class="{
                     'bg-amber-500/15 text-amber-600 ring-1 ring-amber-400/50 animate-pulse dark:text-amber-300': isHopModifiedFromSavedHost(hop),
                     'text-amber-500 hover:bg-amber-500/15 dark:text-amber-400': !isHopModifiedFromSavedHost(hop) && isHopLinked(hop),
@@ -678,12 +700,12 @@
                   }"
                 >
                   <!-- 已绑定且有修改：同步更新图标 -->
-                  <svg x-show="isHopModifiedFromSavedHost(hop)" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg x-show="isHopModifiedFromSavedHost(hop)" class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="23 4 23 10 17 10"></polyline>
                     <path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"></path>
                   </svg>
                   <!-- 未绑定或已同步：星标图标 -->
-                  <svg x-show="!isHopModifiedFromSavedHost(hop)" class="h-3.5 w-3.5" viewBox="0 0 24 24" :fill="isHopLinked(hop) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg x-show="!isHopModifiedFromSavedHost(hop)" class="h-3 w-3" viewBox="0 0 24 24" :fill="isHopLinked(hop) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
                   </svg>
                 </button>
@@ -694,9 +716,9 @@
                   :disabled="isLocked || idx === 0"
                   :title="t('moveUp')"
                   :aria-label="t('moveUp')"
-                  class="flex h-6 w-5 cursor-pointer items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-200/80 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                  class="flex h-6 w-[19px] cursor-pointer items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-200/80 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
                 >
-                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M18 15l-6-6-6 6"></path>
                   </svg>
                 </button>
@@ -706,9 +728,9 @@
                   :disabled="isLocked || idx === activeTunnel.hops.length - 1"
                   :title="t('moveDown')"
                   :aria-label="t('moveDown')"
-                  class="flex h-6 w-5 cursor-pointer items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-200/80 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                  class="flex h-6 w-[19px] cursor-pointer items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-200/80 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
                 >
-                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M6 9l6 6 6-6"></path>
                   </svg>
                 </button>
@@ -718,9 +740,9 @@
                   :disabled="isLocked || activeTunnel.hops.length <= 1"
                   :title="t('deleteHop')"
                   :aria-label="t('deleteHop')"
-                  class="flex h-6 w-5 cursor-pointer items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-rose-500/15 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                  class="flex h-6 w-[19px] cursor-pointer items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-rose-500/15 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                 >
-                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M3 6h18"></path>
                     <path d="M8 6V4h8v2"></path>
                     <path d="M19 6l-1 14H6L5 6"></path>
@@ -943,7 +965,8 @@
     <!-- 底部全局摘要 + 批量启停 + 折叠日志栏 -->
     <footer class="relative z-20 shrink-0 border-t border-slate-200/90 bg-white/90 backdrop-blur-xl transition-colors duration-200 dark:border-white/[0.08] dark:bg-slate-950/90">
       <!-- 全局状态摘要与全部启动/断开 -->
-      <div class="flex h-8 items-center justify-between border-b border-slate-200/70 px-3.5 text-[11px] dark:border-white/[0.05]">
+      <div class="border-b border-slate-200/70 dark:border-white/[0.05]">
+        <div class="mx-auto flex h-8 w-full max-w-[960px] items-center justify-between px-3 text-[11px]">
         <div class="flex items-center gap-1.5 min-w-0">
           <span
             class="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -967,6 +990,7 @@
             x-text="t('stopAll')"
           ></button>
         </div>
+        </div>
       </div>
 
       <!-- 折叠抽屉日志面板 -->
@@ -980,6 +1004,7 @@
         x-transition:leave-end="opacity-0 translate-y-2"
         class="border-b border-slate-200/80 bg-slate-50 dark:border-white/[0.08] dark:bg-[#070a12]"
       >
+        <div class="mx-auto w-full max-w-[960px]">
         <div class="flex items-center justify-between border-b border-slate-200/70 px-3 py-1.5 text-[11px] dark:border-white/[0.06]">
           <span class="font-medium text-slate-700 dark:text-slate-300" x-text="`${t('logsTitle')} · ${tunnelTabLabel(activeTunnel)}`"></span>
           <button
@@ -1008,10 +1033,11 @@
             </div>
           </template>
         </div>
+        </div>
       </div>
 
       <!-- 单行状态栏触发条 -->
-      <div class="flex h-8 w-full items-center justify-between gap-2 px-3.5">
+      <div class="mx-auto flex h-8 w-full max-w-[960px] items-center justify-between gap-2 px-3">
         <button
           type="button"
           @click="toggleLogs"
