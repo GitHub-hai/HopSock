@@ -42,13 +42,27 @@ const (
 
 // HopConfig 描述单个 SSH 跳板节点配置。
 type HopConfig struct {
+	ID          string   `json:"id"`
+	SavedHostID string   `json:"saved_host_id,omitempty"`
+	Host        string   `json:"host"`
+	Port        int      `json:"port"`
+	Username    string   `json:"username"`
+	AuthType    AuthType `json:"authType"`
+	Password    string   `json:"password"`
+	KeyPath     string   `json:"keyPath"`
+	Passphrase  string   `json:"passphrase"`
+}
+
+// SavedHost 描述常用 SSH 节点库中的一条收藏节点。
+type SavedHost struct {
 	ID         string   `json:"id"`
+	Alias      string   `json:"alias"`
 	Host       string   `json:"host"`
 	Port       int      `json:"port"`
-	Username   string   `json:"username"`
-	AuthType   AuthType `json:"authType"`
+	User       string   `json:"user"`
+	AuthType   AuthType `json:"auth_type"`
 	Password   string   `json:"password"`
-	KeyPath    string   `json:"keyPath"`
+	KeyPath    string   `json:"key_path"`
 	Passphrase string   `json:"passphrase"`
 }
 
@@ -64,10 +78,11 @@ type TunnelConfig struct {
 
 // AppConfig 描述 HopSock 全局多隧道配置。
 type AppConfig struct {
-	Language string         `json:"language,omitempty"`
-	Theme    string         `json:"theme"`
-	ActiveID string         `json:"active_id"`
-	Tunnels  []TunnelConfig `json:"tunnels"`
+	Language   string         `json:"language,omitempty"`
+	Theme      string         `json:"theme"`
+	ActiveID   string         `json:"active_id"`
+	Tunnels    []TunnelConfig `json:"tunnels"`
+	SavedHosts []SavedHost    `json:"saved_hosts"`
 }
 
 // LoadWarning 记录配置加载过程中遇到的非致命告警（如跨设备凭据解密失败）。
@@ -97,11 +112,13 @@ var saveMu sync.Mutex
 // Clone 返回 AppConfig 的完整深拷贝，确保加密序列化过程不污染内存明文副本。
 func (c AppConfig) Clone() AppConfig {
 	out := AppConfig{
-		Language: c.Language,
-		Theme:    c.Theme,
-		ActiveID: c.ActiveID,
-		Tunnels:  make([]TunnelConfig, len(c.Tunnels)),
+		Language:   c.Language,
+		Theme:      c.Theme,
+		ActiveID:   c.ActiveID,
+		Tunnels:    make([]TunnelConfig, len(c.Tunnels)),
+		SavedHosts: make([]SavedHost, len(c.SavedHosts)),
 	}
+	copy(out.SavedHosts, c.SavedHosts)
 	for i, t := range c.Tunnels {
 		tCopy := t
 		tCopy.Hops = make([]HopConfig, len(t.Hops))
@@ -175,9 +192,10 @@ func DefaultTunnel(index, port int) TunnelConfig {
 func DefaultConfig() AppConfig {
 	t := DefaultTunnel(1, 10808)
 	return AppConfig{
-		Language: LangZH,
-		ActiveID: t.ID,
-		Tunnels:  []TunnelConfig{t},
+		Language:   LangZH,
+		ActiveID:   t.ID,
+		Tunnels:    []TunnelConfig{t},
+		SavedHosts: []SavedHost{},
 	}
 }
 
@@ -227,6 +245,7 @@ func (t *TunnelConfig) Normalize(fallbackIdx int) {
 		if h.ID == "" {
 			h.ID = fmt.Sprintf("hop-%s-%d", t.ID, i+1)
 		}
+		h.SavedHostID = strings.TrimSpace(h.SavedHostID)
 		h.Host = strings.TrimSpace(h.Host)
 		if h.Port <= 0 || h.Port > 65535 {
 			h.Port = 22
@@ -262,18 +281,61 @@ func NormalizeTheme(theme string) string {
 	}
 }
 
-// Normalize 对全局多隧道配置进行规范化、ID 去重及 ActiveID 兜底。
+// Normalize 对全局多隧道配置及常用节点库进行规范化、ID 去重及 ActiveID 兜底。
 func (c *AppConfig) Normalize() {
 	lang := NormalizeLanguage(c.Language)
 	theme := NormalizeTheme(c.Theme)
 	if len(c.Tunnels) == 0 {
+		saved := c.SavedHosts
 		*c = DefaultConfig()
 		c.Language = lang
 		c.Theme = theme
-		return
+		c.SavedHosts = saved
+	} else {
+		c.Language = lang
+		c.Theme = theme
 	}
-	c.Language = lang
-	c.Theme = theme
+
+	if c.SavedHosts == nil {
+		c.SavedHosts = []SavedHost{}
+	} else {
+		seenHosts := make(map[string]struct{}, len(c.SavedHosts))
+		for i := range c.SavedHosts {
+			sh := &c.SavedHosts[i]
+			sh.ID = strings.TrimSpace(sh.ID)
+			if sh.ID == "" {
+				sh.ID = fmt.Sprintf("host-%d", i+1)
+			}
+			if _, dup := seenHosts[sh.ID]; dup {
+				suffix := i + 1
+				for {
+					cand := fmt.Sprintf("%s-%d", sh.ID, suffix)
+					if _, exists := seenHosts[cand]; !exists {
+						sh.ID = cand
+						break
+					}
+					suffix++
+				}
+			}
+			seenHosts[sh.ID] = struct{}{}
+			sh.Alias = strings.TrimSpace(sh.Alias)
+			sh.Host = strings.TrimSpace(sh.Host)
+			if sh.Port <= 0 || sh.Port > 65535 {
+				sh.Port = 22
+			}
+			sh.User = strings.TrimSpace(sh.User)
+			if sh.User == "" {
+				sh.User = "root"
+			}
+			if sh.AuthType != AuthKey {
+				sh.AuthType = AuthPassword
+			}
+			sh.KeyPath = strings.TrimSpace(sh.KeyPath)
+			if sh.Alias == "" && sh.Host != "" {
+				sh.Alias = fmt.Sprintf("%s@%s:%d", sh.User, sh.Host, sh.Port)
+			}
+		}
+	}
 
 	seenIDs := make(map[string]struct{}, len(c.Tunnels))
 	for i := range c.Tunnels {
@@ -308,6 +370,83 @@ func (c AppConfig) FindTunnel(id string) (TunnelConfig, bool) {
 		}
 	}
 	return TunnelConfig{}, false
+}
+
+// SyncSavedHost 新增或更新常用节点，并自动同步所有隧道中关联了该 SavedHostID 的跳板参数。
+func (c *AppConfig) SyncSavedHost(host SavedHost) int {
+	host.ID = strings.TrimSpace(host.ID)
+	host.Alias = strings.TrimSpace(host.Alias)
+	host.Host = strings.TrimSpace(host.Host)
+	if host.Port <= 0 || host.Port > 65535 {
+		host.Port = 22
+	}
+	host.User = strings.TrimSpace(host.User)
+	if host.User == "" {
+		host.User = "root"
+	}
+	if host.AuthType != AuthKey {
+		host.AuthType = AuthPassword
+	}
+	host.KeyPath = strings.TrimSpace(host.KeyPath)
+	if host.Alias == "" && host.Host != "" {
+		host.Alias = fmt.Sprintf("%s@%s:%d", host.User, host.Host, host.Port)
+	}
+
+	replaced := false
+	for i := range c.SavedHosts {
+		if c.SavedHosts[i].ID == host.ID {
+			c.SavedHosts[i] = host
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		c.SavedHosts = append(c.SavedHosts, host)
+	}
+
+	synced := 0
+	for ti := range c.Tunnels {
+		for hi := range c.Tunnels[ti].Hops {
+			hop := &c.Tunnels[ti].Hops[hi]
+			if hop.SavedHostID == host.ID {
+				hop.Host = host.Host
+				hop.Port = host.Port
+				hop.Username = host.User
+				hop.AuthType = host.AuthType
+				hop.Password = host.Password
+				hop.KeyPath = host.KeyPath
+				hop.Passphrase = host.Passphrase
+				synced++
+			}
+		}
+	}
+	return synced
+}
+
+// DeleteSavedHost 从常用节点库移除指定节点，并清空所有引用它的跳板的 SavedHostID（保留跳板现有字段）。
+func (c *AppConfig) DeleteSavedHost(hostID string) int {
+	hostID = strings.TrimSpace(hostID)
+	if hostID == "" {
+		return 0
+	}
+	next := make([]SavedHost, 0, len(c.SavedHosts))
+	for _, sh := range c.SavedHosts {
+		if sh.ID != hostID {
+			next = append(next, sh)
+		}
+	}
+	c.SavedHosts = next
+
+	cleared := 0
+	for ti := range c.Tunnels {
+		for hi := range c.Tunnels[ti].Hops {
+			if c.Tunnels[ti].Hops[hi].SavedHostID == hostID {
+				c.Tunnels[ti].Hops[hi].SavedHostID = ""
+				cleared++
+			}
+		}
+	}
+	return cleared
 }
 
 // ValidateForConnect 在启动隧道前校验所有必填项与端口范围。
@@ -442,6 +581,41 @@ func decryptConfigSecrets(cfg *AppConfig) (hasPlaintext bool, warnings []LoadWar
 			}
 		}
 	}
+	for hi := range cfg.SavedHosts {
+		sh := &cfg.SavedHosts[hi]
+		label := sh.Alias
+		if label == "" {
+			label = sh.Host
+		}
+		if sh.Password != "" {
+			plain, wasEnc, err := DecryptSecret(sh.Password)
+			if err != nil {
+				sh.Password = ""
+				warnings = append(warnings, LoadWarning{
+					Message: fmt.Sprintf("常用节点「%s」密码解密失败（可能来自其他设备），已置空请重新输入", label),
+				})
+			} else {
+				sh.Password = plain
+				if !wasEnc {
+					hasPlaintext = true
+				}
+			}
+		}
+		if sh.Passphrase != "" {
+			plain, wasEnc, err := DecryptSecret(sh.Passphrase)
+			if err != nil {
+				sh.Passphrase = ""
+				warnings = append(warnings, LoadWarning{
+					Message: fmt.Sprintf("常用节点「%s」私钥 Passphrase 解密失败（可能来自其他设备），已置空请重新输入", label),
+				})
+			} else {
+				sh.Passphrase = plain
+				if !wasEnc {
+					hasPlaintext = true
+				}
+			}
+		}
+	}
 	return hasPlaintext, warnings
 }
 
@@ -463,6 +637,23 @@ func encryptConfigSecrets(cfg *AppConfig) error {
 				}
 				hop.Passphrase = enc
 			}
+		}
+	}
+	for hi := range cfg.SavedHosts {
+		sh := &cfg.SavedHosts[hi]
+		if sh.Password != "" {
+			enc, err := EncryptSecret(sh.Password)
+			if err != nil {
+				return err
+			}
+			sh.Password = enc
+		}
+		if sh.Passphrase != "" {
+			enc, err := EncryptSecret(sh.Passphrase)
+			if err != nil {
+				return err
+			}
+			sh.Passphrase = enc
 		}
 	}
 	return nil

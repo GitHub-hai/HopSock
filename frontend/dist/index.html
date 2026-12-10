@@ -356,8 +356,8 @@
     <!-- 顶部控制区：当前隧道配置 + 超大主控按钮 -->
     <section class="relative z-10 shrink-0 space-y-2 px-3.5 pt-2.5 pb-2">
       <div class="glass-card rounded-xl p-2.5 space-y-2">
-        <!-- 备注名 + 复制当前配置 + 删除此标签 -->
-        <div class="flex items-center gap-1.5">
+        <!-- 备注名 + 复制 / 导出 / 导入 / 删除 -->
+        <div class="flex items-center gap-1">
           <input
             type="text"
             x-model="activeTunnel.name"
@@ -371,13 +371,38 @@
             @click="duplicateActiveTunnel"
             :title="t('duplicateTunnelTip')"
             :aria-label="t('duplicateTunnelTip')"
-            class="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-slate-100 px-2 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200/90 transition-colors hover:bg-slate-200/80 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-slate-700 dark:hover:text-white dark:focus-visible:ring-indigo-400"
+            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-100 text-slate-600 ring-1 ring-slate-200/90 transition-colors hover:bg-slate-200/80 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-slate-700 dark:hover:text-white dark:focus-visible:ring-indigo-400"
           >
-            <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
               <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path>
             </svg>
-            <span x-text="t('copyBtn')"></span>
+          </button>
+          <button
+            type="button"
+            @click="exportActiveTunnel"
+            :title="t('exportTunnelTip')"
+            :aria-label="t('exportTunnelTip')"
+            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-100 text-slate-600 ring-1 ring-slate-200/90 transition-colors hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200 dark:focus-visible:ring-indigo-400"
+          >
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+          </button>
+          <button
+            type="button"
+            @click="importTunnelConfig"
+            :title="t('importTunnelTip')"
+            :aria-label="t('importTunnelTip')"
+            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-100 text-slate-600 ring-1 ring-slate-200/90 transition-colors hover:bg-emerald-50 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300 dark:focus-visible:ring-emerald-400"
+          >
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
           </button>
           <button
             type="button"
@@ -519,8 +544,8 @@
       <div x-ref="hopList" class="custom-scroll flex-1 min-h-0 space-y-2 overflow-y-auto pr-1 pb-2.5">
         <template x-for="(hop, idx) in activeTunnel.hops" :key="hop.id">
           <div class="glass-card rounded-xl p-2.5 space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2 min-w-0">
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="flex items-center gap-1.5 min-w-0">
                 <span
                   class="flex h-5 shrink-0 items-center justify-center rounded-md px-1.5 font-mono-code text-[11px] font-semibold"
                   :class="isConnected
@@ -531,7 +556,45 @@
                 <span class="font-mono-code truncate text-[11px] text-slate-500 dark:text-slate-400" x-text="hop.host ? `${hop.username || 'root'}@${hop.host}:${hop.port || 22}` : t('hostNotSet')"></span>
               </div>
 
-              <div class="flex shrink-0 items-center gap-1">
+              <div class="flex shrink-0 items-center gap-0.5">
+                <!-- 已存节点下拉快选 -->
+                <button
+                  type="button"
+                  @click.stop="openHostPicker($event, idx)"
+                  :disabled="isLocked"
+                  class="mr-0.5 flex h-6 cursor-pointer items-center gap-0.5 rounded-md bg-slate-100 px-1.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200/80 transition-colors hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-35 dark:bg-white/[0.05] dark:text-slate-300 dark:ring-white/10 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200"
+                >
+                  <span x-text="t('savedHostsBtn')"></span>
+                  <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M6 9l6 6 6-6"></path>
+                  </svg>
+                </button>
+
+                <!-- 收藏 / 更新同步按钮 -->
+                <button
+                  type="button"
+                  @click="handleFavoriteAction(idx)"
+                  :disabled="isLocked"
+                  :title="isHopModifiedFromSavedHost(hop) ? t('updateSyncHostTip') : (isHopLinked(hop) ? t('savedHostBadgeTip') : t('saveHostTip'))"
+                  :aria-label="isHopModifiedFromSavedHost(hop) ? t('updateSyncHostTip') : t('saveHostTip')"
+                  class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-35"
+                  :class="{
+                    'bg-amber-500/15 text-amber-600 ring-1 ring-amber-400/50 animate-pulse dark:text-amber-300': isHopModifiedFromSavedHost(hop),
+                    'text-amber-500 hover:bg-amber-500/15 dark:text-amber-400': !isHopModifiedFromSavedHost(hop) && isHopLinked(hop),
+                    'text-slate-400 hover:bg-slate-200/80 hover:text-amber-500 dark:hover:bg-white/10 dark:hover:text-amber-300': !isHopLinked(hop)
+                  }"
+                >
+                  <!-- 已绑定且有修改：同步更新图标 -->
+                  <svg x-show="isHopModifiedFromSavedHost(hop)" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="23 4 23 10 17 10"></polyline>
+                    <path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"></path>
+                  </svg>
+                  <!-- 未绑定或已同步：星标图标 -->
+                  <svg x-show="!isHopModifiedFromSavedHost(hop)" class="h-3.5 w-3.5" viewBox="0 0 24 24" :fill="isHopLinked(hop) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                  </svg>
+                </button>
+
                 <button
                   type="button"
                   @click="moveHop(idx, -1)"
@@ -571,6 +634,43 @@
                   </svg>
                 </button>
               </div>
+            </div>
+
+            <!-- 紧凑内联收藏备注确认条 -->
+            <div
+              x-show="aliasModalHopIndex === idx"
+              x-transition:enter="transition ease-out duration-120"
+              x-transition:enter-start="opacity-0 -translate-y-1"
+              x-transition:enter-end="opacity-100 translate-y-0"
+              class="flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/80 p-1.5 dark:border-indigo-400/30 dark:bg-indigo-950/35"
+            >
+              <input
+                type="text"
+                x-model="aliasInput"
+                @keydown.enter.prevent="confirmSaveHost(false)"
+                @keydown.escape.prevent="aliasModalHopIndex = null"
+                :placeholder="t('hostAliasPlaceholder')"
+                class="hop-input min-w-0 flex-1 rounded-md px-2 py-1 text-[11px]"
+              />
+              <button
+                type="button"
+                @click="confirmSaveHost(false)"
+                class="shrink-0 cursor-pointer rounded-md bg-indigo-600 px-2 py-1 text-[10px] font-medium text-white hover:bg-indigo-500"
+                x-text="t('saveConfirmBtn')"
+              ></button>
+              <button
+                x-show="isHopLinked(hop)"
+                type="button"
+                @click="confirmSaveHost(true)"
+                class="shrink-0 cursor-pointer rounded-md bg-slate-200 px-1.5 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+                x-text="t('saveAsNewBtn')"
+              ></button>
+              <button
+                type="button"
+                @click="aliasModalHopIndex = null"
+                class="shrink-0 cursor-pointer rounded-md px-1.5 py-1 text-[10px] text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
+                x-text="t('cancelBtn')"
+              ></button>
             </div>
 
             <div class="grid grid-cols-12 gap-2">
@@ -850,6 +950,65 @@
         </div>
       </div>
     </footer>
+
+    <!-- 已存常用节点悬浮选择器（fixed 定位避免被滚动容器裁切） -->
+    <div
+      x-show="hostPickerHopIndex !== null"
+      @click.outside="closeHostPicker()"
+      @keydown.escape.window="closeHostPicker()"
+      :style="hostPickerStyle"
+      x-transition:enter="transition ease-out duration-120"
+      x-transition:enter-start="opacity-0 scale-95"
+      x-transition:enter-end="opacity-100 scale-100"
+      class="fixed z-50 overflow-hidden rounded-xl border border-slate-200/95 bg-white/95 shadow-xl backdrop-blur-xl dark:border-white/15 dark:bg-slate-900/95 dark:shadow-2xl"
+    >
+      <div class="border-b border-slate-200/80 p-1.5 dark:border-white/[0.08]">
+        <input
+          x-ref="hostSearchInput"
+          type="text"
+          x-model="hostSearch"
+          :placeholder="t('searchHostsPlaceholder')"
+          class="hop-input w-full rounded-lg px-2 py-1 text-[11px]"
+        />
+      </div>
+
+      <div class="custom-scroll max-h-48 overflow-y-auto p-1 space-y-0.5">
+        <template x-if="(config.saved_hosts || []).length === 0">
+          <div class="px-2 py-3 text-center text-[11px] text-slate-400 dark:text-slate-500" x-text="t('noSavedHosts')"></div>
+        </template>
+        <template x-if="(config.saved_hosts || []).length > 0 && filteredSavedHosts.length === 0">
+          <div class="px-2 py-3 text-center text-[11px] text-slate-400 dark:text-slate-500" x-text="t('noMatchedHosts')"></div>
+        </template>
+        <template x-for="sh in filteredSavedHosts" :key="sh.id">
+          <div
+            @click="applySavedHost(sh)"
+            class="group flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+            :class="hostPickerHopIndex !== null && activeTunnel.hops[hostPickerHopIndex] && activeTunnel.hops[hostPickerHopIndex].saved_host_id === sh.id
+              ? 'bg-indigo-50 ring-1 ring-indigo-300 dark:bg-indigo-500/20 dark:ring-indigo-400/35'
+              : ''"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1">
+                <span class="truncate text-[11px] font-medium text-slate-800 dark:text-slate-100" x-text="sh.alias || sh.host"></span>
+                <span class="shrink-0 rounded bg-slate-200/75 px-1 py-0.2 text-[9px] font-medium text-slate-600 dark:bg-white/[0.08] dark:text-slate-400" x-text="sh.auth_type === 'key' ? t('authKey') : t('authPassword')"></span>
+              </div>
+              <div class="font-mono-code truncate text-[10px] text-slate-500 dark:text-slate-400" x-text="`${sh.user}@${sh.host}:${sh.port}`"></div>
+            </div>
+            <button
+              type="button"
+              @click.stop="deleteSavedHost(sh.id)"
+              :title="t('deleteSavedHostTip')"
+              :aria-label="t('deleteSavedHostTip')"
+              class="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-slate-400 opacity-70 transition-colors hover:bg-rose-500/15 hover:text-rose-600 hover:opacity-100 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+            >
+              <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6L6 18M6 6l12 12"></path>
+              </svg>
+            </button>
+          </div>
+        </template>
+      </div>
+    </div>
 
     <!-- 新版本确认弹窗 -->
     <div

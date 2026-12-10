@@ -89,6 +89,29 @@ const I18N = {
     stage_installing: "正在替换程序...",
     stage_restarting: "更新完成，正在重启...",
     updateFailed: "更新失败",
+    savedHostsBtn: "已存节点",
+    searchHostsPlaceholder: "搜索备注 / IP / 用户名...",
+    noSavedHosts: "暂无已存节点，填写后可点击右侧星标收藏",
+    noMatchedHosts: "无匹配节点",
+    saveHostTip: "收藏到常用节点库",
+    updateSyncHostTip: "节点信息已变更，点击更新并同步所有关联跳板",
+    savedHostBadgeTip: "已绑定常用节点（点击修改备注或另存）",
+    hostAliasPlaceholder: "节点备注名（如：香港跳板）",
+    saveConfirmBtn: "保存",
+    saveAsNewBtn: "另存新节点",
+    cancelBtn: "取消",
+    deleteSavedHostTip: "从节点库移除",
+    savedHostAdded: "已收藏至常用节点库",
+    savedHostSynced: "已同步更新 {count} 处关联跳板",
+    savedHostDeleted: "已从节点库移除（保留当前跳板配置）",
+    fillHostFirst: "请先填写主机 IP / 域名后再收藏",
+    exportTunnelTip: "导出当前隧道（自动脱敏不含密码）",
+    importTunnelTip: "导入隧道配置 (.json)",
+    exportSuccess: "已导出脱敏隧道配置",
+    exportFailed: "导出失败",
+    importSuccess: "隧道已导入",
+    importSuccessClearPwd: "隧道已导入（出于安全已清空密码，请补充后启动）",
+    importFailed: "导入失败",
   },
   en: {
     checkUpdateTip: "Check for updates",
@@ -180,6 +203,29 @@ const I18N = {
     stage_installing: "Installing...",
     stage_restarting: "Restarting...",
     updateFailed: "Update failed",
+    savedHostsBtn: "Saved",
+    searchHostsPlaceholder: "Filter alias / host / user...",
+    noSavedHosts: "No saved nodes yet. Click ★ to save one.",
+    noMatchedHosts: "No matching nodes",
+    saveHostTip: "Save to node library",
+    updateSyncHostTip: "Modified — click to update & sync linked hops",
+    savedHostBadgeTip: "Linked node (click to rename or save as new)",
+    hostAliasPlaceholder: "Node alias (e.g. Bastion-HK)",
+    saveConfirmBtn: "Save",
+    saveAsNewBtn: "Save New",
+    cancelBtn: "Cancel",
+    deleteSavedHostTip: "Remove from library",
+    savedHostAdded: "Saved to node library",
+    savedHostSynced: "Synced {count} linked hop(s)",
+    savedHostDeleted: "Removed from library (hop fields kept)",
+    fillHostFirst: "Enter Host IP / Domain before saving",
+    exportTunnelTip: "Export tunnel (passwords stripped)",
+    importTunnelTip: "Import tunnel (.json)",
+    exportSuccess: "Sanitized tunnel exported",
+    exportFailed: "Export failed",
+    importSuccess: "Tunnel imported",
+    importSuccessClearPwd: "Tunnel imported (passwords cleared for security, please refill)",
+    importFailed: "Import failed",
   },
 };
 
@@ -189,6 +235,7 @@ document.addEventListener("alpine:init", () => {
       language: "zh",
       theme: "",
       active_id: "tunnel-1",
+      saved_hosts: [],
       tunnels: [
         {
           id: "tunnel-1",
@@ -199,6 +246,7 @@ document.addEventListener("alpine:init", () => {
           hops: [
             {
               id: "hop-1",
+              saved_host_id: "",
               host: "",
               port: 22,
               username: "root",
@@ -220,6 +268,11 @@ document.addEventListener("alpine:init", () => {
     logsExpanded: false,
     tunnelMenuOpen: false,
     settingsOpen: false,
+    hostPickerHopIndex: null,
+    hostPickerStyle: "",
+    hostSearch: "",
+    aliasModalHopIndex: null,
+    aliasInput: "",
     dragIndex: null,
     dragOverIndex: null,
     dragOverPos: null,
@@ -340,6 +393,7 @@ document.addEventListener("alpine:init", () => {
         const hops = Array.isArray(t.hops) && t.hops.length > 0
           ? t.hops.map((h, hIdx) => ({
               id: h.id || `hop-${tid}-${hIdx + 1}`,
+              saved_host_id: typeof h.saved_host_id === "string" ? h.saved_host_id : "",
               host: h.host || "",
               port: Number(h.port) || 22,
               username: h.username || "root",
@@ -360,6 +414,20 @@ document.addEventListener("alpine:init", () => {
         };
       });
 
+      const saved_hosts = Array.isArray(cfg.saved_hosts)
+        ? cfg.saved_hosts.map((sh, idx) => ({
+            id: sh.id || `host-${idx + 1}`,
+            alias: typeof sh.alias === "string" ? sh.alias : "",
+            host: sh.host || "",
+            port: Number(sh.port) || 22,
+            user: sh.user || "root",
+            auth_type: sh.auth_type === "key" ? "key" : "password",
+            password: sh.password || "",
+            key_path: sh.key_path || "",
+            passphrase: sh.passphrase || "",
+          }))
+        : [];
+
       const activeExists = tunnels.some((t) => t.id === cfg.active_id);
       const rawTheme = typeof cfg.theme === "string" ? cfg.theme.trim().toLowerCase() : "";
       const theme = rawTheme === "light" || rawTheme === "dark" ? rawTheme : "";
@@ -368,12 +436,14 @@ document.addEventListener("alpine:init", () => {
         theme,
         active_id: activeExists ? cfg.active_id : tunnels[0].id,
         tunnels,
+        saved_hosts,
       };
     },
 
     createEmptyHop(num) {
       return {
         id: `hop-${Date.now()}-${num || Math.floor(Math.random() * 1000)}`,
+        saved_host_id: "",
         host: "",
         port: 22,
         username: "root",
@@ -694,6 +764,8 @@ document.addEventListener("alpine:init", () => {
     },
 
     selectTunnel(id) {
+      this.closeHostPicker();
+      this.aliasModalHopIndex = null;
       if (this.config.active_id === id) {
         this.scrollActiveTabIntoView(id);
         return;
@@ -887,6 +959,17 @@ document.addEventListener("alpine:init", () => {
         language: this.lang,
         theme: this.config.theme === "light" || this.config.theme === "dark" ? this.config.theme : "",
         active_id: this.config.active_id,
+        saved_hosts: (this.config.saved_hosts || []).map((sh, i) => ({
+          id: sh.id || `host-${i + 1}`,
+          alias: (sh.alias || "").trim(),
+          host: (sh.host || "").trim(),
+          port: Math.max(1, Math.min(65535, parseInt(sh.port, 10) || 22)),
+          user: (sh.user || "root").trim() || "root",
+          auth_type: sh.auth_type === "key" ? "key" : "password",
+          password: sh.password || "",
+          key_path: (sh.key_path || "").trim(),
+          passphrase: sh.passphrase || "",
+        })),
         tunnels: this.config.tunnels.map((t, tIdx) => ({
           id: t.id || `tunnel-${tIdx + 1}`,
           name: (t.name || "").trim(),
@@ -895,6 +978,7 @@ document.addEventListener("alpine:init", () => {
           protocol: t.protocol || "mixed",
           hops: t.hops.map((h, i) => ({
             id: h.id || `hop-${tIdx + 1}-${i + 1}`,
+            saved_host_id: (h.saved_host_id || "").trim(),
             host: (h.host || "").trim(),
             port: Math.max(1, Math.min(65535, parseInt(h.port, 10) || 22)),
             username: (h.username || "root").trim() || "root",
@@ -969,6 +1053,265 @@ document.addEventListener("alpine:init", () => {
         }
       } catch (err) {
         console.error("选择私钥文件失败:", err);
+      }
+    },
+
+    findSavedHost(id) {
+      if (!id) return null;
+      return (this.config.saved_hosts || []).find((sh) => sh.id === id) || null;
+    },
+
+    isHopLinked(hop) {
+      return !!(hop && hop.saved_host_id && this.findSavedHost(hop.saved_host_id));
+    },
+
+    isHopModifiedFromSavedHost(hop) {
+      if (!hop || !hop.saved_host_id) return false;
+      const sh = this.findSavedHost(hop.saved_host_id);
+      if (!sh) return false;
+      return (
+        (hop.host || "").trim() !== (sh.host || "").trim() ||
+        (Number(hop.port) || 22) !== (Number(sh.port) || 22) ||
+        ((hop.username || "root").trim() || "root") !== ((sh.user || "root").trim() || "root") ||
+        (hop.authType === "key" ? "key" : "password") !== (sh.auth_type === "key" ? "key" : "password") ||
+        (hop.password || "") !== (sh.password || "") ||
+        (hop.keyPath || "").trim() !== (sh.key_path || "").trim() ||
+        (hop.passphrase || "") !== (sh.passphrase || "")
+      );
+    },
+
+    openHostPicker(event, idx) {
+      if (this.isLocked) return;
+      if (this.hostPickerHopIndex === idx) {
+        this.closeHostPicker();
+        return;
+      }
+      this.aliasModalHopIndex = null;
+      this.hostSearch = "";
+      this.hostPickerHopIndex = idx;
+
+      const btn = event && event.currentTarget;
+      if (btn) {
+        const rect = btn.getBoundingClientRect();
+        const panelW = 248;
+        const left = Math.max(8, Math.min(window.innerWidth - panelW - 8, rect.right - panelW));
+        const spaceBelow = window.innerHeight - rect.bottom;
+        if (spaceBelow < 220 && rect.top > 200) {
+          const bottom = Math.max(8, window.innerHeight - rect.top + 4);
+          this.hostPickerStyle = `left: ${left}px; bottom: ${bottom}px; width: ${panelW}px;`;
+        } else {
+          const top = Math.min(window.innerHeight - 230, rect.bottom + 4);
+          this.hostPickerStyle = `left: ${left}px; top: ${top}px; width: ${panelW}px;`;
+        }
+      }
+      this.$nextTick(() => {
+        if (this.$refs.hostSearchInput) {
+          this.$refs.hostSearchInput.focus();
+        }
+      });
+    },
+
+    closeHostPicker() {
+      this.hostPickerHopIndex = null;
+      this.hostSearch = "";
+    },
+
+    get filteredSavedHosts() {
+      const list = this.config.saved_hosts || [];
+      const q = (this.hostSearch || "").trim().toLowerCase();
+      if (!q) return list;
+      return list.filter((sh) =>
+        (sh.alias || "").toLowerCase().includes(q) ||
+        (sh.host || "").toLowerCase().includes(q) ||
+        (sh.user || "").toLowerCase().includes(q)
+      );
+    },
+
+    applySavedHost(sh) {
+      if (this.isLocked || this.hostPickerHopIndex === null) return;
+      const hop = this.activeTunnel.hops[this.hostPickerHopIndex];
+      if (!hop || !sh) return;
+      hop.saved_host_id = sh.id;
+      hop.host = sh.host || "";
+      hop.port = Number(sh.port) || 22;
+      hop.username = sh.user || "root";
+      hop.authType = sh.auth_type === "key" ? "key" : "password";
+      hop.password = sh.password || "";
+      hop.keyPath = sh.key_path || "";
+      hop.passphrase = sh.passphrase || "";
+      this.closeHostPicker();
+      this.scheduleSave();
+    },
+
+    async deleteSavedHost(hostID) {
+      if (!hostID) return;
+      this.config.saved_hosts = (this.config.saved_hosts || []).filter((sh) => sh.id !== hostID);
+      for (const tun of this.config.tunnels) {
+        for (const hop of tun.hops) {
+          if (hop.saved_host_id === hostID) {
+            hop.saved_host_id = "";
+          }
+        }
+      }
+      await this.persistConfig();
+      this.showStatusNotice(this.t("savedHostDeleted"));
+    },
+
+    async handleFavoriteAction(idx) {
+      if (this.isLocked) return;
+      const hop = this.activeTunnel.hops[idx];
+      if (!hop) return;
+      if (!(hop.host || "").trim()) {
+        this.showStatusNotice(this.t("fillHostFirst"));
+        return;
+      }
+
+      // 若已绑定且连接参数有改动，直接点击同步更新所有关联跳板
+      if (this.isHopModifiedFromSavedHost(hop)) {
+        const existing = this.findSavedHost(hop.saved_host_id);
+        await this.syncSavedHostAcrossTunnels({
+          id: existing.id,
+          alias: existing.alias || `${(hop.username || "root").trim() || "root"}@${hop.host.trim()}:${Number(hop.port) || 22}`,
+          host: (hop.host || "").trim(),
+          port: Math.max(1, Math.min(65535, parseInt(hop.port, 10) || 22)),
+          user: (hop.username || "root").trim() || "root",
+          auth_type: hop.authType === "key" ? "key" : "password",
+          password: hop.password || "",
+          key_path: (hop.keyPath || "").trim(),
+          passphrase: hop.passphrase || "",
+        });
+        return;
+      }
+
+      if (this.aliasModalHopIndex === idx) {
+        this.aliasModalHopIndex = null;
+        return;
+      }
+      this.closeHostPicker();
+      const existing = this.findSavedHost(hop.saved_host_id);
+      const user = (hop.username || "root").trim() || "root";
+      const port = Number(hop.port) || 22;
+      this.aliasInput = existing ? existing.alias : `${user}@${(hop.host || "").trim()}:${port}`;
+      this.aliasModalHopIndex = idx;
+    },
+
+    async confirmSaveHost(asNew = false) {
+      if (this.aliasModalHopIndex === null) return;
+      const hop = this.activeTunnel.hops[this.aliasModalHopIndex];
+      if (!hop) return;
+      if (!(hop.host || "").trim()) {
+        this.showStatusNotice(this.t("fillHostFirst"));
+        return;
+      }
+
+      const user = (hop.username || "root").trim() || "root";
+      const port = Math.max(1, Math.min(65535, parseInt(hop.port, 10) || 22));
+      const host = (hop.host || "").trim();
+      const alias = (this.aliasInput || "").trim() || `${user}@${host}:${port}`;
+
+      const isUpdatingExisting = !asNew && hop.saved_host_id && this.findSavedHost(hop.saved_host_id);
+      const hostID = isUpdatingExisting ? hop.saved_host_id : `host-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      hop.saved_host_id = hostID;
+
+      const nodeObj = {
+        id: hostID,
+        alias,
+        host,
+        port,
+        user,
+        auth_type: hop.authType === "key" ? "key" : "password",
+        password: hop.password || "",
+        key_path: (hop.keyPath || "").trim(),
+        passphrase: hop.passphrase || "",
+      };
+
+      this.aliasModalHopIndex = null;
+      await this.syncSavedHostAcrossTunnels(nodeObj, !isUpdatingExisting);
+    },
+
+    async syncSavedHostAcrossTunnels(nodeObj, isNewlyAdded = false) {
+      const list = [...(this.config.saved_hosts || [])];
+      const idx = list.findIndex((sh) => sh.id === nodeObj.id);
+      if (idx >= 0) {
+        list[idx] = nodeObj;
+      } else {
+        list.push(nodeObj);
+      }
+      this.config.saved_hosts = list;
+
+      let syncedCount = 0;
+      for (const tun of this.config.tunnels) {
+        for (const h of tun.hops) {
+          if (h.saved_host_id === nodeObj.id) {
+            h.host = nodeObj.host;
+            h.port = nodeObj.port;
+            h.username = nodeObj.user;
+            h.authType = nodeObj.auth_type;
+            h.password = nodeObj.password;
+            h.keyPath = nodeObj.key_path;
+            h.passphrase = nodeObj.passphrase;
+            syncedCount++;
+          }
+        }
+      }
+
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      await this.persistConfig();
+
+      if (isNewlyAdded) {
+        this.showStatusNotice(this.t("savedHostAdded"));
+      } else {
+        this.showStatusNotice(this.t("savedHostSynced", { count: syncedCount }));
+      }
+    },
+
+    async exportActiveTunnel() {
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.ExportTunnel) return;
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      await this.persistConfig();
+      try {
+        await window.go.main.App.ExportTunnel(this.activeTunnel.id);
+        this.showStatusNotice(this.t("exportSuccess"));
+      } catch (err) {
+        const msg = String(err || "");
+        if (msg.includes("cancelled")) return;
+        this.showStatusNotice(`${this.t("exportFailed")}: ${msg}`, 4500);
+      }
+    },
+
+    async importTunnelConfig() {
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.ImportTunnel) return;
+      try {
+        const imported = await window.go.main.App.ImportTunnel();
+        if (!imported) return;
+        const [cfg, gs] = await Promise.all([
+          window.go.main.App.GetConfig(),
+          window.go.main.App.GetAllStatus(),
+        ]);
+        if (cfg) {
+          this.suppressAutoSave = true;
+          this.config = this.normalizeClientConfig(cfg);
+          this.$nextTick(() => {
+            this.suppressAutoSave = false;
+            this.scrollActiveTabIntoView(this.config.active_id);
+          });
+        }
+        if (gs) {
+          this.applyGlobalStatus(gs);
+        }
+        const hasPwdAuth = Array.isArray(imported.hops) && imported.hops.some((h) => h.authType !== "key");
+        this.showStatusNotice(
+          hasPwdAuth ? this.t("importSuccessClearPwd") : this.t("importSuccess"),
+          5000
+        );
+      } catch (err) {
+        this.showStatusNotice(`${this.t("importFailed")}: ${err}`, 4500);
       }
     },
 

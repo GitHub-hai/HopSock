@@ -370,6 +370,104 @@ func (a *App) SelectPrivateKeyFile() (string, error) {
 	return selected, nil
 }
 
+// ExportTunnel 将指定隧道脱敏（清空 password/passphrase，剥离内部 ID）后导出为独立 JSON 文件。
+func (a *App) ExportTunnel(tunnelID string) error {
+	if a.ctx == nil {
+		return errors.New("应用上下文未就绪")
+	}
+
+	a.mu.Lock()
+	target, ok := a.cfg.FindTunnel(tunnelID)
+	a.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("未找到 ID 为 %q 的隧道配置", tunnelID)
+	}
+
+	payload, err := config.BuildExportPayload(target)
+	if err != nil {
+		return err
+	}
+
+	defaultName := fmt.Sprintf("hopsock-%d.json", target.ListenPort)
+	savePath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "导出隧道配置（已自动脱敏）",
+		DefaultFilename: defaultName,
+		Filters: []runtime.FileFilter{
+			{DisplayName: "HopSock Config (*.json)", Pattern: "*.json"},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if savePath == "" {
+		return errors.New("cancelled")
+	}
+
+	if err := os.WriteFile(savePath, payload, 0o600); err != nil {
+		return fmt.Errorf("写入导出文件失败: %w", err)
+	}
+	a.appendGlobalLog("info", fmt.Sprintf("已导出脱敏隧道配置至: %s", savePath))
+	return nil
+}
+
+// ImportTunnel 从本地 JSON 文件导入单条隧道配置（二次强制清空密码），追加并激活后自动持久化。
+func (a *App) ImportTunnel() (*config.TunnelConfig, error) {
+	if a.ctx == nil {
+		return nil, errors.New("应用上下文未就绪")
+	}
+
+	openPath, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "导入 HopSock 隧道配置",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "HopSock Config (*.json)", Pattern: "*.json"},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if openPath == "" {
+		return nil, nil
+	}
+
+	info, err := os.Stat(openPath)
+	if err != nil {
+		return nil, fmt.Errorf("读取文件信息失败: %w", err)
+	}
+	if info.Size() > 1<<20 {
+		return nil, errors.New("导入文件过大（超过 1MB）")
+	}
+
+	data, err := os.ReadFile(openPath)
+	if err != nil {
+		return nil, fmt.Errorf("读取导入文件失败: %w", err)
+	}
+
+	imported, _, err := config.ParseImportPayload(data)
+	if err != nil {
+		return nil, err
+	}
+
+	a.mu.Lock()
+	nextCfg := a.cfg.Clone()
+	existingIDs := make(map[string]struct{}, len(nextCfg.Tunnels))
+	for _, t := range nextCfg.Tunnels {
+		existingIDs[t.ID] = struct{}{}
+	}
+	if _, dup := existingIDs[imported.ID]; dup {
+		imported.ID = fmt.Sprintf("tunnel-%d", time.Now().UnixNano()+1)
+	}
+	nextCfg.Tunnels = append(nextCfg.Tunnels, imported)
+	nextCfg.ActiveID = imported.ID
+	a.mu.Unlock()
+
+	if err := a.SaveConfig(nextCfg); err != nil {
+		return nil, err
+	}
+	a.emitGlobalStatus()
+	a.appendGlobalLog("info", fmt.Sprintf("已导入隧道配置 (端口 %d)", imported.ListenPort))
+	return &imported, nil
+}
+
 // ConnectTunnel 保存配置后启动指定 ID 的隧道实例（互不影响其他运行中的隧道）。
 func (a *App) ConnectTunnel(tunnelID string, cfg config.AppConfig) (TunnelStatus, error) {
 	cfg.Normalize()

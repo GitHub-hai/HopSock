@@ -297,3 +297,97 @@ func TestThemePersistenceAndDefault(t *testing.T) {
 		t.Fatalf("expected system/unknown theme normalized to empty, got %q", loaded.Theme)
 	}
 }
+
+func TestSavedHostsEncryptionSyncAndDelete(t *testing.T) {
+	origProvider := keyProvider
+	defer func() { keyProvider = origProvider }()
+	keyProvider = func() ([]byte, error) {
+		sum := sha256.Sum256([]byte("saved-hosts-test-device"))
+		return sum[:], nil
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".hopsock", "hopsock.json")
+
+	cfg := AppConfig{
+		ActiveID: "t1",
+		Tunnels: []TunnelConfig{
+			{
+				ID:         "t1",
+				Name:       "隧道1",
+				ListenAddr: "127.0.0.1",
+				ListenPort: 10808,
+				Protocol:   ProtoMixed,
+				Hops: []HopConfig{
+					{ID: "h1", SavedHostID: "sh-1", Host: "10.0.0.1", Port: 22, Username: "root", AuthType: AuthPassword, Password: "old"},
+				},
+			},
+			{
+				ID:         "t2",
+				Name:       "隧道2",
+				ListenAddr: "127.0.0.1",
+				ListenPort: 10809,
+				Protocol:   ProtoSOCKS5,
+				Hops: []HopConfig{
+					{ID: "h2", SavedHostID: "sh-1", Host: "10.0.0.1", Port: 22, Username: "root", AuthType: AuthPassword, Password: "old"},
+					{ID: "h3", SavedHostID: "", Host: "10.0.0.99", Port: 22, Username: "other", AuthType: AuthPassword, Password: "keep"},
+				},
+			},
+		},
+		SavedHosts: []SavedHost{
+			{ID: "sh-1", Alias: "跳板A", Host: "10.0.0.1", Port: 22, User: "root", AuthType: AuthPassword, Password: "old", Passphrase: "pp"},
+		},
+	}
+
+	// 联动同步更新
+	synced := cfg.SyncSavedHost(SavedHost{
+		ID:         "sh-1",
+		Alias:      "跳板A-新版",
+		Host:       "10.0.0.2",
+		Port:       2222,
+		User:       "ops",
+		AuthType:   AuthKey,
+		Password:   "new-pw",
+		KeyPath:    "~/.ssh/id_ed25519",
+		Passphrase: "new-pp",
+	})
+	if synced != 2 {
+		t.Fatalf("expected 2 synced hops across tunnels, got %d", synced)
+	}
+	if cfg.Tunnels[0].Hops[0].Host != "10.0.0.2" || cfg.Tunnels[1].Hops[0].Port != 2222 || cfg.Tunnels[1].Hops[0].Passphrase != "new-pp" {
+		t.Fatalf("synced hops mismatch: %+v %+v", cfg.Tunnels[0].Hops[0], cfg.Tunnels[1].Hops[0])
+	}
+	if cfg.Tunnels[1].Hops[1].Password != "keep" {
+		t.Fatalf("unlinked hop was unexpectedly modified")
+	}
+
+	// 落盘加密且不污染内存
+	if err := SaveToFile(path, cfg); err != nil {
+		t.Fatalf("SaveToFile failed: %v", err)
+	}
+	if cfg.SavedHosts[0].Password != "new-pw" || cfg.SavedHosts[0].Passphrase != "new-pp" {
+		t.Fatalf("SaveToFile mutated in-memory SavedHost secrets")
+	}
+
+	raw, _ := os.ReadFile(path)
+	if strings.Contains(string(raw), "new-pw") || strings.Contains(string(raw), "new-pp") {
+		t.Fatalf("disk file contains plaintext secrets in saved_hosts")
+	}
+
+	loaded, _, err := LoadWithMigration(path, "")
+	if err != nil {
+		t.Fatalf("LoadWithMigration failed: %v", err)
+	}
+	if loaded.SavedHosts[0].Password != "new-pw" || loaded.SavedHosts[0].Passphrase != "new-pp" {
+		t.Fatalf("decrypted SavedHost secrets mismatch: %+v", loaded.SavedHosts[0])
+	}
+
+	// 删除节点后应解除关联但保留跳板现有字段
+	cleared := loaded.DeleteSavedHost("sh-1")
+	if cleared != 2 || len(loaded.SavedHosts) != 0 {
+		t.Fatalf("expected 2 cleared hops and 0 saved hosts, got cleared=%d len=%d", cleared, len(loaded.SavedHosts))
+	}
+	if loaded.Tunnels[0].Hops[0].SavedHostID != "" || loaded.Tunnels[0].Hops[0].Host != "10.0.0.2" {
+		t.Fatalf("expected SavedHostID cleared while keeping host fields: %+v", loaded.Tunnels[0].Hops[0])
+	}
+}

@@ -21,11 +21,13 @@ A lightweight desktop multi-hop SSH proxy tool built with **Go + Wails v2**, pur
   - Sequentially nests SSH tunnels (`Hop 1 → Hop 2 → ... → Hop N`), automatically tearing down established hops in reverse order if any hop fails.
   - Each hop independently supports **Password** (including Keyboard-Interactive) and **Private Key** authentication (with encrypted key Passphrase and native file picker).
   - Built-in `keepalive@openssh.com` heartbeats (default: 15s interval, 10s timeout, 3 missed probes threshold) to keep connections alive behind idle-timeout firewalls.
+  - **Saved SSH Node Library**: Bookmark reusable hop nodes and quick-fill via a searchable dropdown; updating a linked node syncs all referencing hops across tunnels with AES-256-GCM encrypted credentials.
 
 - **Concurrent Multi-Tunnel & Port Routing**
   - Create and run multiple isolated tunnels simultaneously, each with its own listen address (`127.0.0.1` localhost-only or `0.0.0.0` LAN-exposed), local port, and proxy protocol.
   - Supports `Mixed` (auto-detects HTTP / SOCKS5 / SOCKS4 on a single port), `SOCKS5`, `HTTP / HTTPS CONNECT`, and `SOCKS4 / 4a`.
   - Horizontal wheel-scrollable tab bar, quick dropdown with **drag-to-reorder**, independent start/stop controls, and atomic local port conflict detection.
+  - **Sanitized Tunnel Import / Export**: Export a single tunnel as JSON with passwords, passphrases, and internal IDs stripped for safe sharing; importing enforces password clearing and activates a new tunnel tab.
 
 - **Transparent Credential Encryption**
   - Configuration is persisted in `~/.hopsock/hopsock.json` (`0700` directory / `0600` file), with automatic migration from legacy single-tunnel configs.
