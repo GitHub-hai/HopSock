@@ -391,3 +391,98 @@ func TestSavedHostsEncryptionSyncAndDelete(t *testing.T) {
 		t.Fatalf("expected SavedHostID cleared while keeping host fields: %+v", loaded.Tunnels[0].Hops[0])
 	}
 }
+
+func TestCloseActionPersistenceAndBackwardCompat(t *testing.T) {
+	origProvider := keyProvider
+	defer func() { keyProvider = origProvider }()
+	keyProvider = func() ([]byte, error) {
+		sum := sha256.Sum256([]byte("close-action-test-device"))
+		return sum[:], nil
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".hopsock", "hopsock.json")
+
+	// 老配置缺省 close_action 时应向后兼容解析为 ""，且隧道与节点无损继承
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	legacyNoCloseAction := `{
+  "language": "zh",
+  "theme": "dark",
+  "active_id": "t1",
+  "saved_hosts": [
+    {
+      "id": "sh-1",
+      "alias": "生产跳板",
+      "host": "10.0.0.10",
+      "port": 22,
+      "user": "root",
+      "auth_type": "password",
+      "password": "legacy-node-password"
+    }
+  ],
+  "tunnels": [
+    {
+      "id": "t1",
+      "name": "老隧道",
+      "listenAddr": "127.0.0.1",
+      "listenPort": 10808,
+      "protocol": "mixed",
+      "hops": [
+        {
+          "id": "h1",
+          "saved_host_id": "sh-1",
+          "host": "10.0.0.10",
+          "port": 22,
+          "username": "root",
+          "authType": "password",
+          "password": "legacy-node-password"
+        }
+      ]
+    }
+  ]
+}`
+	if err := os.WriteFile(path, []byte(legacyNoCloseAction), 0o600); err != nil {
+		t.Fatalf("write legacy json: %v", err)
+	}
+
+	loaded, meta, err := LoadWithMigration(path, "")
+	if err != nil {
+		t.Fatalf("LoadWithMigration failed: %v", err)
+	}
+	if !meta.EncryptedUpgraded {
+		t.Fatalf("expected EncryptedUpgraded=true for plaintext legacy file")
+	}
+	if loaded.CloseAction != CloseActionAsk {
+		t.Fatalf("expected missing close_action to default to %q, got %q", CloseActionAsk, loaded.CloseAction)
+	}
+	if loaded.Tunnels[0].Hops[0].Password != "legacy-node-password" || loaded.SavedHosts[0].Password != "legacy-node-password" {
+		t.Fatalf("expected existing tunnel and saved_hosts secrets preserved")
+	}
+
+	// 验证 "tray" 和 "quit" 持久化，以及非法值规范化为 ""
+	loaded.CloseAction = CloseActionTray
+	if err := SaveToFile(path, loaded); err != nil {
+		t.Fatalf("SaveToFile tray failed: %v", err)
+	}
+	reloaded, _, err := LoadWithMigration(path, "")
+	if err != nil {
+		t.Fatalf("reload tray failed: %v", err)
+	}
+	if reloaded.CloseAction != CloseActionTray {
+		t.Fatalf("expected CloseAction=%q, got %q", CloseActionTray, reloaded.CloseAction)
+	}
+
+	reloaded.CloseAction = "QUIT"
+	reloaded.Normalize()
+	if reloaded.CloseAction != CloseActionQuit {
+		t.Fatalf("expected normalized CloseAction=%q, got %q", CloseActionQuit, reloaded.CloseAction)
+	}
+
+	reloaded.CloseAction = "invalid-choice"
+	reloaded.Normalize()
+	if reloaded.CloseAction != CloseActionAsk {
+		t.Fatalf("expected invalid CloseAction normalized to %q, got %q", CloseActionAsk, reloaded.CloseAction)
+	}
+}

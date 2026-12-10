@@ -8,7 +8,10 @@
 ## 核心不变量
 1. **并发加锁顺序**：`app.go` 中同时操作全局锁与单隧道锁时，必须严格遵守 `a.mu -> inst.mu`；禁止在持锁期间执行网络拨号、`Close()` 或 `runtime.EventsEmit`。
 2. **敏感凭据安全**：`internal/config` 写入前必须深拷贝（`Clone()`）后再做 `enc:v1:` 加密，严禁污染内存中正在使用的明文副本。
-3. **Git 忽略规则**：禁止提交 `build/bin/`、`frontend/wailsjs/` 与任何明文或密文 `hopsock.json`。
+3. **单实例互斥与自更新**：`main.go` 在启动 Wails 前持有 `~/.hopsock/hopsock.lock`；自更新 `update.go` 在 `cmd.Start()` 前必须先释放锁（`releaseInstanceLock()`），释放锁时不得删除锁文件以避免 POSIX inode 竞态。
+4. **关闭拦截与配置兼容**：`beforeClose` / `RequestClose` 按 `close_action`（`""` / `"tray"` / `"quit"`）分流，真实退出前须置 `isQuitting=true`；扩展 `AppConfig` 字段须保证老配置缺省零值安全并同步更新 `Clone()` / `Normalize()`。
+5. **前端双主题**：Tailwind CSS v4 使用 `@custom-variant dark (&:where(.dark, .dark *));`，新增 UI 须同时适配浅色与 `dark:` 样式。
+6. **Git 忽略规则**：禁止提交 `build/bin/`、`frontend/wailsjs/` 与任何明文或密文 `hopsock.json`。
 
 ## 验证命令
 ```bash

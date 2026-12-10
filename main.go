@@ -2,12 +2,16 @@ package main
 
 import (
 	"embed"
+	"errors"
+	"os"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
+
+	"hopsock/internal/singleinstance"
 )
 
 // Version 与 RepoURL 通过编译期 -ldflags "-X main.Version=... -X main.RepoURL=..." 注入。
@@ -20,7 +24,31 @@ var (
 var assets embed.FS
 
 func main() {
+	if lockPath, err := singleinstance.DefaultLockPath(); err == nil {
+		instLock, lockErr := singleinstance.Acquire(lockPath)
+		if lockErr != nil {
+			if errors.Is(lockErr, singleinstance.ErrAlreadyRunning) {
+				singleinstance.ShowErrorAlert("HopSock", "HopSock 已在运行中，请勿重复打开（可前往系统托盘查看）。")
+				os.Exit(1)
+			}
+		} else {
+			defer func() {
+				_ = instLock.Release()
+			}()
+			app := NewApp()
+			app.SetInstanceLockRelease(func() {
+				_ = instLock.Release()
+			})
+			runApp(app)
+			return
+		}
+	}
+
 	app := NewApp()
+	runApp(app)
+}
+
+func runApp(app *App) {
 
 	err := wails.Run(&options.App{
 		Title:            "HopSock",

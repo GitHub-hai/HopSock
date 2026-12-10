@@ -21,7 +21,7 @@ A lightweight desktop multi-hop SSH proxy tool built with **Go + Wails v2**, pur
   - Sequentially nests SSH tunnels (`Hop 1 → Hop 2 → ... → Hop N`), automatically tearing down established hops in reverse order if any hop fails.
   - Each hop independently supports **Password** (including Keyboard-Interactive) and **Private Key** authentication (with encrypted key Passphrase and native file picker).
   - Built-in `keepalive@openssh.com` heartbeats (default: 15s interval, 10s timeout, 3 missed probes threshold) to keep connections alive behind idle-timeout firewalls.
-  - **Saved SSH Node Library**: Bookmark reusable hop nodes and quick-fill via a searchable dropdown; updating a linked node syncs all referencing hops across tunnels with AES-256-GCM encrypted credentials.
+  - **Saved SSH Node Library**: Bookmark reusable hop nodes, quick-fill via a searchable dropdown (alias-first display), and manage nodes (create, edit custom aliases, delete) in a dedicated modal; updating a linked node automatically syncs all referencing hops across tunnels with AES-256-GCM encrypted credentials.
 
 - **Concurrent Multi-Tunnel & Port Routing**
   - Create and run multiple isolated tunnels simultaneously, each with its own listen address (`127.0.0.1` localhost-only or `0.0.0.0` LAN-exposed), local port, and proxy protocol.
@@ -36,9 +36,10 @@ A lightweight desktop multi-hop SSH proxy tool built with **Go + Wails v2**, pur
 - **Lightweight Native Desktop Experience**
   - Compact `380 × 650` dual-theme glassmorphic frameless window powered by offline-bundled HTML5 + Tailwind CSS + Alpine.js with zero Node.js runtime dependency.
   - **Synced RTT Latency & Status Indicators**: Reuses KeepAlive heartbeats to measure last-hop RTT (`< 100ms` emerald / `100–300ms` amber / `> 300ms` rose pulsing dots), syncing tab indicators, dropdown dots, and the bottom-left status dot in real time; click the badge to ping immediately.
-  - **Cross-Platform System Tray**: Minimizes cleanly to the system tray on Windows, macOS, and Linux while keeping tunnels running silently in the background (Windows supports left-click tray restore).
+  - **Cross-Platform System Tray & Close Action**: Standard OS minimize keeps the window in the taskbar/Dock; closing the window can be configured as **Ask / Minimize to Tray / Quit** (prompts on first close and remembers the choice), keeping tunnels running silently in the background (Windows supports left-click tray restore).
+  - **Single-Instance Lock**: Acquires `~/.hopsock/hopsock.lock` on startup to prevent duplicate instances, showing a native OS error alert if HopSock is already running.
   - **Auto-Update Check & In-Place Updater**: Silently checks GitHub Releases on startup (or click the top-left version badge anytime); Windows and Linux support one-click download with live progress, in-place binary replacement, and automatic restart.
-  - **Unified Settings Menu (Bilingual & Dual Themes)**: Click the top-right gear icon to switch between **简体中文 / English** (synced with the tray menu) and **Auto (Follow System) / Light / Dark** themes with instant persistence.
+  - **Unified Settings Menu (Bilingual, Themes & Close Action)**: Click the top-right gear icon to switch **简体中文 / English** (synced with the tray menu), **Auto (Follow System) / Light / Dark** themes, **Close Action**, and open the Saved Nodes manager with instant persistence.
 
 ---
 
@@ -87,6 +88,7 @@ When accessing multiple isolated private networks simultaneously, run multiple t
 ├── update.go                  # GitHub Releases check, progress events & self-updater
 ├── internal/
 │   ├── config/                # ~/.hopsock/hopsock.json storage, migration & AES-256-GCM encryption
+│   ├── singleinstance/        # Cross-platform single-instance lock (~/.hopsock/hopsock.lock) & native alerts
 │   ├── sshchain/              # Multi-hop SSH dialer, KeepAlive heartbeat & RTT measurement
 │   └── proxy/                 # Mixed / SOCKS5 / SOCKS4 / HTTP local proxy engine
 ├── frontend/dist/             # Offline HTML5 + Tailwind CSS v4 + Alpine.js v3 (with ZH/EN i18n)

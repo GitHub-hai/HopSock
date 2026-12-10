@@ -204,9 +204,9 @@ func TestTrayIconEmbeddedAndLifecycleSafety(t *testing.T) {
 		app.DisconnectAll()
 	})
 
-	// ctx 为 nil 时托盘显隐方法应安全返回不 panic
+	// ctx 为 nil 时托盘显隐与最小化方法应安全返回不 panic
 	app.HideToTray()
-	app.HideIfMinimised()
+	app.MinimiseWindow()
 	app.ShowMainWindow()
 
 	cfg := config.AppConfig{
@@ -291,5 +291,41 @@ func TestPingTunnelAndLatencyReset(t *testing.T) {
 
 	if rttAfter, err := app.PingTunnel("t1"); err == nil || rttAfter != -1 {
 		t.Fatalf("expected PingTunnel while disconnected to fail with -1, got rtt=%d err=%v", rttAfter, err)
+	}
+}
+
+func TestBeforeCloseActionHandling(t *testing.T) {
+	app := NewApp()
+
+	// 未设置 close_action 时应拦截关闭（返回 true）且不置位 isQuitting
+	app.mu.Lock()
+	app.cfg.CloseAction = config.CloseActionAsk
+	app.mu.Unlock()
+	if prevent := app.beforeClose(nil); !prevent || app.isQuitting.Load() {
+		t.Fatalf("expected close_action=\"\" to prevent close without quitting, got prevent=%v quitting=%v", prevent, app.isQuitting.Load())
+	}
+
+	// close_action="tray" 时应拦截关闭（返回 true）且不置位 isQuitting
+	app.mu.Lock()
+	app.cfg.CloseAction = config.CloseActionTray
+	app.mu.Unlock()
+	if prevent := app.beforeClose(nil); !prevent || app.isQuitting.Load() {
+		t.Fatalf("expected close_action=\"tray\" to prevent close without quitting, got prevent=%v quitting=%v", prevent, app.isQuitting.Load())
+	}
+
+	// close_action="quit" 时应放行关闭（返回 false）并置位 isQuitting
+	app.mu.Lock()
+	app.cfg.CloseAction = config.CloseActionQuit
+	app.mu.Unlock()
+	if prevent := app.beforeClose(nil); prevent || !app.isQuitting.Load() {
+		t.Fatalf("expected close_action=\"quit\" to allow close and set isQuitting, got prevent=%v quitting=%v", prevent, app.isQuitting.Load())
+	}
+
+	// 托盘右键触发 QuitApp（isQuitting=true）时，即使 close_action="tray" 也应直接放行退出
+	app.mu.Lock()
+	app.cfg.CloseAction = config.CloseActionTray
+	app.mu.Unlock()
+	if prevent := app.beforeClose(nil); prevent {
+		t.Fatalf("expected isQuitting=true to bypass tray intercept and allow close")
 	}
 }

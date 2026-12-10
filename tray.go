@@ -1,8 +1,6 @@
 package main
 
 import (
-	"time"
-
 	"github.com/energye/systray"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -103,15 +101,18 @@ func (a *App) ShowMainWindow() {
 		return
 	}
 
-	// 短暂抑制前端 resize/visibilitychange 回调，避免刚唤出窗口又被误判为最小化。
-	a.mu.Lock()
-	a.restoringUntil = time.Now().Add(600 * time.Millisecond)
-	a.mu.Unlock()
-
 	runtime.WindowShow(a.ctx)
 	runtime.WindowUnminimise(a.ctx)
 	runtime.WindowSetAlwaysOnTop(a.ctx, true)
 	runtime.WindowSetAlwaysOnTop(a.ctx, false)
+}
+
+// MinimiseWindow 执行操作系统标准的窗口最小化（保留在任务栏 / 程序坞，不隐藏到托盘）。
+func (a *App) MinimiseWindow() {
+	if a.ctx == nil || a.isQuitting.Load() {
+		return
+	}
+	runtime.WindowMinimise(a.ctx)
 }
 
 // HideToTray 将主窗口无感隐藏至系统托盘，保持后台 SSH 隧道运行。
@@ -120,24 +121,6 @@ func (a *App) HideToTray() {
 		return
 	}
 	runtime.WindowHide(a.ctx)
-}
-
-// HideIfMinimised 在系统原生最小化发生时隐藏任务栏窗口并挂入托盘。
-func (a *App) HideIfMinimised() {
-	if a.ctx == nil || a.isQuitting.Load() {
-		return
-	}
-
-	a.mu.Lock()
-	restoring := time.Now().Before(a.restoringUntil)
-	a.mu.Unlock()
-	if restoring {
-		return
-	}
-
-	if runtime.WindowIsMinimised(a.ctx) {
-		runtime.WindowHide(a.ctx)
-	}
 }
 
 // QuitApp 断开所有活跃隧道、保存配置并彻底退出 HopSock。

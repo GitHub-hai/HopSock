@@ -40,6 +40,13 @@ const (
 	ThemeDark  = "dark"
 )
 
+// 支持的窗口关闭行为（空字符串表示每次询问）。
+const (
+	CloseActionAsk  = ""
+	CloseActionTray = "tray"
+	CloseActionQuit = "quit"
+)
+
 // HopConfig 描述单个 SSH 跳板节点配置。
 type HopConfig struct {
 	ID          string   `json:"id"`
@@ -78,11 +85,12 @@ type TunnelConfig struct {
 
 // AppConfig 描述 HopSock 全局多隧道配置。
 type AppConfig struct {
-	Language   string         `json:"language,omitempty"`
-	Theme      string         `json:"theme"`
-	ActiveID   string         `json:"active_id"`
-	Tunnels    []TunnelConfig `json:"tunnels"`
-	SavedHosts []SavedHost    `json:"saved_hosts"`
+	Language    string         `json:"language,omitempty"`
+	Theme       string         `json:"theme"`
+	CloseAction string         `json:"close_action"`
+	ActiveID    string         `json:"active_id"`
+	Tunnels     []TunnelConfig `json:"tunnels"`
+	SavedHosts  []SavedHost    `json:"saved_hosts"`
 }
 
 // LoadWarning 记录配置加载过程中遇到的非致命告警（如跨设备凭据解密失败）。
@@ -112,11 +120,12 @@ var saveMu sync.Mutex
 // Clone 返回 AppConfig 的完整深拷贝，确保加密序列化过程不污染内存明文副本。
 func (c AppConfig) Clone() AppConfig {
 	out := AppConfig{
-		Language:   c.Language,
-		Theme:      c.Theme,
-		ActiveID:   c.ActiveID,
-		Tunnels:    make([]TunnelConfig, len(c.Tunnels)),
-		SavedHosts: make([]SavedHost, len(c.SavedHosts)),
+		Language:    c.Language,
+		Theme:       c.Theme,
+		CloseAction: c.CloseAction,
+		ActiveID:    c.ActiveID,
+		Tunnels:     make([]TunnelConfig, len(c.Tunnels)),
+		SavedHosts:  make([]SavedHost, len(c.SavedHosts)),
 	}
 	copy(out.SavedHosts, c.SavedHosts)
 	for i, t := range c.Tunnels {
@@ -281,19 +290,34 @@ func NormalizeTheme(theme string) string {
 	}
 }
 
+// NormalizeCloseAction 规范化窗口关闭行为，仅保留 "tray" 或 "quit"，其余一律返回 "" 表示每次询问。
+func NormalizeCloseAction(action string) string {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case CloseActionTray:
+		return CloseActionTray
+	case CloseActionQuit:
+		return CloseActionQuit
+	default:
+		return CloseActionAsk
+	}
+}
+
 // Normalize 对全局多隧道配置及常用节点库进行规范化、ID 去重及 ActiveID 兜底。
 func (c *AppConfig) Normalize() {
 	lang := NormalizeLanguage(c.Language)
 	theme := NormalizeTheme(c.Theme)
+	closeAction := NormalizeCloseAction(c.CloseAction)
 	if len(c.Tunnels) == 0 {
 		saved := c.SavedHosts
 		*c = DefaultConfig()
 		c.Language = lang
 		c.Theme = theme
+		c.CloseAction = closeAction
 		c.SavedHosts = saved
 	} else {
 		c.Language = lang
 		c.Theme = theme
+		c.CloseAction = closeAction
 	}
 
 	if c.SavedHosts == nil {

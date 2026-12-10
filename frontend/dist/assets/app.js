@@ -15,7 +15,18 @@ const I18N = {
     switchToLightTip: "切换为浅色主题",
     switchToDarkTip: "切换为深色主题",
     minimiseToTrayTip: "最小化到系统托盘",
+    minimiseWindowTip: "最小化",
     closeAppTip: "关闭应用",
+    settingsCloseActionLabel: "关闭按钮行为",
+    closeActionAsk: "每次询问",
+    closeActionTray: "挂入后台",
+    closeActionQuit: "直接退出",
+    manageSavedHostsBtn: "管理已存节点...",
+    closeConfirmTitle: "关闭 HopSock 窗口",
+    closeConfirmDesc: "您希望将 HopSock 最小化到系统托盘后台运行，还是直接退出程序？",
+    closeConfirmTrayBtn: "最小化到托盘（后台运行）",
+    closeConfirmQuitBtn: "直接退出程序",
+    closeConfirmHint: "可在右上角设置中随时更改",
     allTunnelsMenuTip: "展开全部隧道下拉菜单",
     newTunnelTip: "新建隧道标签",
     allTunnelsCount: "全部隧道 ({count})",
@@ -102,9 +113,23 @@ const I18N = {
     cancelBtn: "取消",
     deleteSavedHostTip: "从节点库移除",
     savedHostAdded: "已收藏至常用节点库",
+    savedHostUpdated: "已更新常用节点",
     savedHostSynced: "已同步更新 {count} 处关联跳板",
     savedHostDeleted: "已从节点库移除（保留当前跳板配置）",
     fillHostFirst: "请先填写主机 IP / 域名后再收藏",
+    hostManagerTitle: "SSH 跳板节点管理",
+    newHostBtn: "新建节点",
+    editHostTitle: "编辑节点",
+    newHostTitle: "新建节点",
+    hostAliasLabel: "跳板别名",
+    hostAliasHint: "留空则默认使用 user@host:port",
+    hostLinkedSyncHint: "保存后将自动同步更新 {count} 处关联跳板",
+    saveHostBtn: "保存节点",
+    saveAndSyncBtn: "保存并同步",
+    hostManagerEmpty: "暂无已存节点，点击上方“新建节点”添加常用跳板",
+    linkedCountBadge: "关联 {count} 处",
+    backBtn: "返回",
+    editHostTip: "编辑节点",
     exportTunnelTip: "导出当前隧道（自动脱敏不含密码）",
     importTunnelTip: "导入隧道配置 (.json)",
     exportSuccess: "已导出脱敏隧道配置",
@@ -129,7 +154,18 @@ const I18N = {
     switchToLightTip: "Switch to Light Mode",
     switchToDarkTip: "Switch to Dark Mode",
     minimiseToTrayTip: "Minimize to system tray",
+    minimiseWindowTip: "Minimize",
     closeAppTip: "Quit HopSock",
+    settingsCloseActionLabel: "Close Action",
+    closeActionAsk: "Ask",
+    closeActionTray: "Tray",
+    closeActionQuit: "Quit",
+    manageSavedHostsBtn: "Manage Saved Nodes...",
+    closeConfirmTitle: "Close HopSock",
+    closeConfirmDesc: "Minimize HopSock to the system tray in the background, or quit the app?",
+    closeConfirmTrayBtn: "Minimize to Tray (Background)",
+    closeConfirmQuitBtn: "Quit Application",
+    closeConfirmHint: "You can change this anytime in Settings",
     allTunnelsMenuTip: "All tunnels menu",
     newTunnelTip: "New tunnel tab",
     allTunnelsCount: "All Tunnels ({count})",
@@ -216,9 +252,23 @@ const I18N = {
     cancelBtn: "Cancel",
     deleteSavedHostTip: "Remove from library",
     savedHostAdded: "Saved to node library",
+    savedHostUpdated: "Saved node updated",
     savedHostSynced: "Synced {count} linked hop(s)",
     savedHostDeleted: "Removed from library (hop fields kept)",
     fillHostFirst: "Enter Host IP / Domain before saving",
+    hostManagerTitle: "Manage SSH Nodes",
+    newHostBtn: "New Node",
+    editHostTitle: "Edit Node",
+    newHostTitle: "New Node",
+    hostAliasLabel: "Node Alias",
+    hostAliasHint: "Leave empty to use user@host:port",
+    hostLinkedSyncHint: "Saving will sync {count} linked hop(s) across tunnels",
+    saveHostBtn: "Save Node",
+    saveAndSyncBtn: "Save & Sync",
+    hostManagerEmpty: "No saved nodes yet. Click New Node to add one.",
+    linkedCountBadge: "{count} linked",
+    backBtn: "Back",
+    editHostTip: "Edit node",
     exportTunnelTip: "Export tunnel (passwords stripped)",
     importTunnelTip: "Import tunnel (.json)",
     exportSuccess: "Sanitized tunnel exported",
@@ -234,6 +284,7 @@ document.addEventListener("alpine:init", () => {
     config: {
       language: "zh",
       theme: "",
+      close_action: "",
       active_id: "tunnel-1",
       saved_hosts: [],
       tunnels: [
@@ -298,14 +349,22 @@ document.addEventListener("alpine:init", () => {
     },
     statusNotice: "",
     statusNoticeTimer: null,
+    closeConfirmModalOpen: false,
+    hostManagerOpen: false,
+    hostManagerSearch: "",
+    hostManagerEditingId: null,
+    hostManagerForm: null,
+    hostManagerError: "",
     systemPrefersDark: window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)").matches : true,
 
     async init() {
       this.bindSystemThemeListener();
       await this.loadInitialData();
-      this.bindTrayMinimizeListeners();
 
       if (window.runtime && window.runtime.EventsOn) {
+        window.runtime.EventsOn("app:confirm-close", () => {
+          this.openCloseConfirmModal();
+        });
         window.runtime.EventsOn("tunnel:status", (snap) => {
           if (snap && snap.id) {
             this.applyTunnelStatus(snap);
@@ -431,9 +490,12 @@ document.addEventListener("alpine:init", () => {
       const activeExists = tunnels.some((t) => t.id === cfg.active_id);
       const rawTheme = typeof cfg.theme === "string" ? cfg.theme.trim().toLowerCase() : "";
       const theme = rawTheme === "light" || rawTheme === "dark" ? rawTheme : "";
+      const rawClose = typeof cfg.close_action === "string" ? cfg.close_action.trim().toLowerCase() : "";
+      const close_action = rawClose === "tray" || rawClose === "quit" ? rawClose : "";
       return {
         language: cfg.language === "en" ? "en" : "zh",
         theme,
+        close_action,
         active_id: activeExists ? cfg.active_id : tunnels[0].id,
         tunnels,
         saved_hosts,
@@ -686,6 +748,17 @@ document.addEventListener("alpine:init", () => {
       this.config.theme = next;
       this.applyTheme(true);
       this.scheduleSave();
+    },
+
+    async setCloseAction(action) {
+      const next = action === "tray" || action === "quit" ? action : "";
+      if (this.config.close_action === next) return;
+      this.config.close_action = next;
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      await this.persistConfig();
     },
 
     async toggleTheme() {
@@ -958,6 +1031,7 @@ document.addEventListener("alpine:init", () => {
       return {
         language: this.lang,
         theme: this.config.theme === "light" || this.config.theme === "dark" ? this.config.theme : "",
+        close_action: this.config.close_action === "tray" || this.config.close_action === "quit" ? this.config.close_action : "",
         active_id: this.config.active_id,
         saved_hosts: (this.config.saved_hosts || []).map((sh, i) => ({
           id: sh.id || `host-${i + 1}`,
@@ -1059,6 +1133,144 @@ document.addEventListener("alpine:init", () => {
     findSavedHost(id) {
       if (!id) return null;
       return (this.config.saved_hosts || []).find((sh) => sh.id === id) || null;
+    },
+
+    getHopSavedAlias(hop) {
+      const sh = this.findSavedHost(hop && hop.saved_host_id);
+      return sh && sh.alias ? sh.alias.trim() : "";
+    },
+
+    formatHopEndpoint(hop) {
+      if (!hop || !(hop.host || "").trim()) return "";
+      return `${(hop.username || "root").trim() || "root"}@${hop.host.trim()}:${Number(hop.port) || 22}`;
+    },
+
+    formatSavedHostEndpoint(sh) {
+      if (!sh || !(sh.host || "").trim()) return "";
+      return `${(sh.user || "root").trim() || "root"}@${sh.host.trim()}:${Number(sh.port) || 22}`;
+    },
+
+    countSavedHostLinks(hostID) {
+      if (!hostID) return 0;
+      let count = 0;
+      for (const tun of this.config.tunnels || []) {
+        for (const h of tun.hops || []) {
+          if (h.saved_host_id === hostID) count++;
+        }
+      }
+      return count;
+    },
+
+    openHostManager() {
+      this.settingsOpen = false;
+      this.closeHostPicker();
+      this.hostManagerSearch = "";
+      this.hostManagerEditingId = null;
+      this.hostManagerForm = null;
+      this.hostManagerError = "";
+      this.hostManagerOpen = true;
+    },
+
+    closeHostManager() {
+      this.hostManagerOpen = false;
+      this.hostManagerEditingId = null;
+      this.hostManagerForm = null;
+      this.hostManagerError = "";
+    },
+
+    get filteredManagerHosts() {
+      const list = this.config.saved_hosts || [];
+      const q = (this.hostManagerSearch || "").trim().toLowerCase();
+      if (!q) return list;
+      return list.filter((sh) =>
+        (sh.alias || "").toLowerCase().includes(q) ||
+        (sh.host || "").toLowerCase().includes(q) ||
+        (sh.user || "").toLowerCase().includes(q)
+      );
+    },
+
+    startNewManagedHost() {
+      this.hostManagerError = "";
+      this.hostManagerEditingId = "__new__";
+      this.hostManagerForm = {
+        id: "",
+        alias: "",
+        host: "",
+        port: 22,
+        user: "root",
+        auth_type: "password",
+        password: "",
+        key_path: "",
+        passphrase: "",
+      };
+    },
+
+    startEditManagedHost(sh) {
+      if (!sh) return;
+      this.hostManagerError = "";
+      this.hostManagerEditingId = sh.id;
+      this.hostManagerForm = {
+        id: sh.id,
+        alias: sh.alias || "",
+        host: sh.host || "",
+        port: Number(sh.port) || 22,
+        user: sh.user || "root",
+        auth_type: sh.auth_type === "key" ? "key" : "password",
+        password: sh.password || "",
+        key_path: sh.key_path || "",
+        passphrase: sh.passphrase || "",
+      };
+    },
+
+    cancelEditManagedHost() {
+      this.hostManagerEditingId = null;
+      this.hostManagerForm = null;
+      this.hostManagerError = "";
+    },
+
+    async browseManagedHostKey() {
+      if (!this.hostManagerForm) return;
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.SelectPrivateKeyFile) return;
+      try {
+        const path = await window.go.main.App.SelectPrivateKeyFile();
+        if (path) {
+          this.hostManagerForm.key_path = path;
+        }
+      } catch (err) {
+        console.error("选择私钥文件失败:", err);
+      }
+    },
+
+    async saveManagedHost() {
+      if (!this.hostManagerForm) return;
+      const f = this.hostManagerForm;
+      const host = (f.host || "").trim();
+      if (!host) {
+        this.hostManagerError = this.t("fillHostFirst");
+        return;
+      }
+      const user = (f.user || "root").trim() || "root";
+      const port = Math.max(1, Math.min(65535, parseInt(f.port, 10) || 22));
+      const alias = (f.alias || "").trim() || `${user}@${host}:${port}`;
+      const isNew = this.hostManagerEditingId === "__new__" || !f.id;
+      const hostID = isNew ? `host-${Date.now()}-${Math.floor(Math.random() * 1000)}` : f.id;
+
+      const nodeObj = {
+        id: hostID,
+        alias,
+        host,
+        port,
+        user,
+        auth_type: f.auth_type === "key" ? "key" : "password",
+        password: f.password || "",
+        key_path: (f.key_path || "").trim(),
+        passphrase: f.passphrase || "",
+      };
+
+      await this.syncSavedHostAcrossTunnels(nodeObj, isNew);
+      this.hostManagerEditingId = null;
+      this.hostManagerForm = null;
+      this.hostManagerError = "";
     },
 
     isHopLinked(hop) {
@@ -1263,8 +1475,10 @@ document.addEventListener("alpine:init", () => {
 
       if (isNewlyAdded) {
         this.showStatusNotice(this.t("savedHostAdded"));
-      } else {
+      } else if (syncedCount > 0) {
         this.showStatusNotice(this.t("savedHostSynced", { count: syncedCount }));
+      } else {
+        this.showStatusNotice(this.t("savedHostUpdated"));
       }
     },
 
@@ -1480,38 +1694,54 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
-    bindTrayMinimizeListeners() {
-      const checkMinimised = () => {
-        if (window.go && window.go.main && window.go.main.App && window.go.main.App.HideIfMinimised) {
-          window.go.main.App.HideIfMinimised().catch(() => {});
-        }
-      };
+    openCloseConfirmModal() {
+      this.settingsOpen = false;
+      this.tunnelMenuOpen = false;
+      this.closeHostPicker();
+      this.closeConfirmModalOpen = true;
+    },
 
-      document.addEventListener("visibilitychange", () => {
-        if (document.hidden) {
-          checkMinimised();
-        }
-      });
+    cancelCloseConfirmModal() {
+      this.closeConfirmModalOpen = false;
+    },
 
-      let resizeTimer = null;
-      window.addEventListener("resize", () => {
-        if (resizeTimer) {
-          clearTimeout(resizeTimer);
+    async confirmCloseChoice(action) {
+      const next = action === "tray" ? "tray" : "quit";
+      this.config.close_action = next;
+      this.closeConfirmModalOpen = false;
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      await this.persistConfig();
+
+      if (next === "tray") {
+        if (window.go && window.go.main && window.go.main.App && window.go.main.App.HideToTray) {
+          window.go.main.App.HideToTray().catch(() => {});
+          return;
         }
-        resizeTimer = setTimeout(() => {
-          resizeTimer = null;
-          checkMinimised();
-        }, 80);
-      });
+        if (window.runtime && window.runtime.WindowHide) {
+          window.runtime.WindowHide();
+        }
+        return;
+      }
+
+      if (window.go && window.go.main && window.go.main.App && window.go.main.App.QuitApp) {
+        window.go.main.App.QuitApp().catch(() => {});
+        return;
+      }
+      if (window.runtime && window.runtime.Quit) {
+        window.runtime.Quit();
+      }
     },
 
     minimiseWindow() {
-      if (window.go && window.go.main && window.go.main.App && window.go.main.App.HideToTray) {
-        window.go.main.App.HideToTray().catch(() => {});
+      if (window.go && window.go.main && window.go.main.App && window.go.main.App.MinimiseWindow) {
+        window.go.main.App.MinimiseWindow().catch(() => {});
         return;
       }
-      if (window.runtime && window.runtime.WindowHide) {
-        window.runtime.WindowHide();
+      if (window.runtime && window.runtime.WindowMinimise) {
+        window.runtime.WindowMinimise();
       }
     },
 
@@ -1521,8 +1751,8 @@ document.addEventListener("alpine:init", () => {
         this.saveTimer = null;
         await this.persistConfig();
       }
-      if (window.go && window.go.main && window.go.main.App && window.go.main.App.QuitApp) {
-        window.go.main.App.QuitApp().catch(() => {});
+      if (window.go && window.go.main && window.go.main.App && window.go.main.App.RequestClose) {
+        window.go.main.App.RequestClose().catch(() => {});
         return;
       }
       if (window.runtime && window.runtime.Quit) {

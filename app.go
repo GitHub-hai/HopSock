@@ -125,13 +125,32 @@ type App struct {
 	trayEndOnce    sync.Once
 	cleanupOnce    sync.Once
 	quitOnce       sync.Once
-	restoringUntil   time.Time
 	trayEnd          func()
 	trayShowItem     *systray.MenuItem
 	trayDiscItem     *systray.MenuItem
 	trayQuitItem     *systray.MenuItem
 	updating         atomic.Bool
 	latestReleaseURL string
+	releaseLock      func()
+	releaseLockOnce  sync.Once
+}
+
+// SetInstanceLockRelease 注册单实例锁释放回调，供自更新重启新进程前提前释放互斥锁。
+func (a *App) SetInstanceLockRelease(fn func()) {
+	a.mu.Lock()
+	a.releaseLock = fn
+	a.mu.Unlock()
+}
+
+func (a *App) releaseInstanceLock() {
+	a.releaseLockOnce.Do(func() {
+		a.mu.Lock()
+		fn := a.releaseLock
+		a.mu.Unlock()
+		if fn != nil {
+			fn()
+		}
+	})
 }
 
 // NewApp 创建 HopSock 应用实例。
@@ -190,8 +209,42 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) beforeClose(ctx context.Context) bool {
-	a.isQuitting.Store(true)
-	return false
+	return a.handleCloseRequest(ctx, true)
+}
+
+// RequestClose 供无边框标题栏关闭按钮调用，按用户配置的 close_action 决定隐藏托盘、直接退出或弹出首次确认框。
+func (a *App) RequestClose() {
+	_ = a.handleCloseRequest(a.ctx, false)
+}
+
+func (a *App) handleCloseRequest(ctx context.Context, fromBeforeClose bool) bool {
+	if a.isQuitting.Load() {
+		return false
+	}
+
+	a.mu.Lock()
+	action := config.NormalizeCloseAction(a.cfg.CloseAction)
+	a.mu.Unlock()
+
+	switch action {
+	case config.CloseActionTray:
+		a.HideToTray()
+		return true
+	case config.CloseActionQuit:
+		if fromBeforeClose {
+			a.isQuitting.Store(true)
+			return false
+		}
+		go a.QuitApp()
+		return true
+	default:
+		if ctx != nil {
+			runtime.WindowShow(ctx)
+			runtime.WindowUnminimise(ctx)
+			runtime.EventsEmit(ctx, "app:confirm-close")
+		}
+		return true
+	}
 }
 
 func (a *App) shutdown(ctx context.Context) {

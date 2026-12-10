@@ -383,9 +383,10 @@ func (a *App) ApplyUpdate(downloadURL string) error {
 		_ = os.Chmod(exePath, 0o755)
 	}
 
-	// 替换成功后先断开运行中的隧道并保存配置，再启动新进程
+	// 替换成功后先断开运行中的隧道、保存配置并释放单实例锁，再启动新进程
 	a.DisconnectAll()
 	a.saveCurrentConfig()
+	a.releaseInstanceLock()
 
 	a.emitUpdateProgress(UpdateProgress{
 		Percent: 100,
