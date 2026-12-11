@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,6 +274,159 @@ func TestBindListenersAndMultiListenerServer(t *testing.T) {
 			t.Fatalf("expected %s released after srv.Close(): %v", partReport.Succeeded[0], reErr)
 		} else {
 			_ = reLn.Close()
+		}
+	}
+}
+
+func TestHTTPProxyRejectsOriginFormRequest(t *testing.T) {
+	directDial := (&net.Dialer{Timeout: 2 * time.Second}).DialContext
+	srv, err := Start("127.0.0.1", 0, config.ProtoHTTP, directDial, nil)
+	if err != nil {
+		t.Fatalf("Start HTTP proxy failed: %v", err)
+	}
+	defer srv.Close()
+
+	// 模拟浏览器跨站 / DNS Rebinding 直接向本地代理发送 origin-form 请求
+	resp, err := http.Get("http://" + srv.Addr() + "/admin")
+	if err != nil {
+		t.Fatalf("HTTP GET origin-form failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for origin-form proxy request, got %d", resp.StatusCode)
+	}
+}
+
+func TestProxyAuthSOCKS5AndHTTP(t *testing.T) {
+	echoAddr := startLocalEcho(t)
+	echoHost, echoPortStr, _ := net.SplitHostPort(echoAddr)
+	echoPort, _ := strconv.Atoi(echoPortStr)
+	directDial := (&net.Dialer{Timeout: 3 * time.Second}).DialContext
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	srv, err := StartWithOptions([]net.Listener{ln}, config.ProtoMixed, directDial, nil, ServerOptions{
+		Auth: ProxyAuth{Username: "alice", Password: "s3cret"},
+	})
+	if err != nil {
+		_ = ln.Close()
+		t.Fatalf("StartWithOptions failed: %v", err)
+	}
+	defer srv.Close()
+
+	// 1. SOCKS5 仅请求 NO AUTH 应被拒绝 (0xFF)
+	c1, err := net.DialTimeout("tcp", srv.Addr(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	_, _ = c1.Write([]byte{0x05, 0x01, 0x00})
+	var r1 [2]byte
+	if _, err := io.ReadFull(c1, r1[:]); err != nil || r1 != [2]byte{0x05, 0xFF} {
+		_ = c1.Close()
+		t.Fatalf("expected SOCKS5 NO AUTH rejected (05 ff), got %x err=%v", r1, err)
+	}
+	_ = c1.Close()
+
+	// 2. SOCKS5 正确用户名密码 (0x02) 认证通过并能转发
+	c2, err := net.DialTimeout("tcp", srv.Addr(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c2.Close()
+	_, _ = c2.Write([]byte{0x05, 0x01, 0x02})
+	var m2 [2]byte
+	if _, err := io.ReadFull(c2, m2[:]); err != nil || m2 != [2]byte{0x05, 0x02} {
+		t.Fatalf("expected SOCKS5 method 0x02, got %x err=%v", m2, err)
+	}
+	authReq := []byte{0x01, 5, 'a', 'l', 'i', 'c', 'e', 6, 's', '3', 'c', 'r', 'e', 't'}
+	_, _ = c2.Write(authReq)
+	var a2 [2]byte
+	if _, err := io.ReadFull(c2, a2[:]); err != nil || a2 != [2]byte{0x01, 0x00} {
+		t.Fatalf("expected SOCKS5 user/pass success (01 00), got %x err=%v", a2, err)
+	}
+	ip := net.ParseIP(echoHost).To4()
+	_, _ = c2.Write([]byte{0x05, 0x01, 0x00, 0x01, ip[0], ip[1], ip[2], ip[3], byte(echoPort >> 8), byte(echoPort)})
+	var rep [10]byte
+	if _, err := io.ReadFull(c2, rep[:]); err != nil || rep[1] != 0x00 {
+		t.Fatalf("expected SOCKS5 connect success, got %x err=%v", rep, err)
+	}
+	_, _ = c2.Write([]byte("auth-ok"))
+	rb := make([]byte, 7)
+	if _, err := io.ReadFull(c2, rb); err != nil || string(rb) != "auth-ok" {
+		t.Fatalf("echo mismatch: %q err=%v", rb, err)
+	}
+
+	// 3. HTTP 未带 Proxy-Authorization 返回 407
+	httpTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "authed-http")
+	}))
+	defer httpTarget.Close()
+
+	noAuthProxy, _ := url.Parse("http://" + srv.Addr())
+	clNoAuth := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(noAuthProxy)}, Timeout: 3 * time.Second}
+	resp407, err := clNoAuth.Get(httpTarget.URL)
+	if err != nil {
+		t.Fatalf("http get without auth failed: %v", err)
+	}
+	_ = resp407.Body.Close()
+	if resp407.StatusCode != http.StatusProxyAuthRequired {
+		t.Fatalf("expected 407 Proxy Authentication Required, got %d", resp407.StatusCode)
+	}
+
+	// 4. HTTP 带正确凭据成功返回 200
+	authProxy, _ := url.Parse("http://alice:s3cret@" + srv.Addr())
+	clAuth := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(authProxy)}, Timeout: 3 * time.Second}
+	resp200, err := clAuth.Get(httpTarget.URL)
+	if err != nil {
+		t.Fatalf("http get with auth failed: %v", err)
+	}
+	defer resp200.Body.Close()
+	body, _ := io.ReadAll(resp200.Body)
+	if resp200.StatusCode != http.StatusOK || string(body) != "authed-http" {
+		t.Fatalf("expected 200 authed-http, got status=%d body=%q", resp200.StatusCode, string(body))
+	}
+}
+
+func TestProxyMaxConnsLimit(t *testing.T) {
+	directDial := (&net.Dialer{Timeout: 2 * time.Second}).DialContext
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	srv, err := StartWithOptions([]net.Listener{ln}, config.ProtoSOCKS5, directDial, nil, ServerOptions{
+		MaxConns: 2,
+	})
+	if err != nil {
+		_ = ln.Close()
+		t.Fatalf("StartWithOptions failed: %v", err)
+	}
+	defer srv.Close()
+
+	// 占满 2 个并发连接（停在握手前读等待）
+	c1, err := net.DialTimeout("tcp", srv.Addr(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial c1: %v", err)
+	}
+	defer c1.Close()
+	c2, err := net.DialTimeout("tcp", srv.Addr(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial c2: %v", err)
+	}
+	defer c2.Close()
+
+	// 第 3 个连接应被立即关闭（EOF 或连接重置）
+	time.Sleep(40 * time.Millisecond)
+	c3, err := net.DialTimeout("tcp", srv.Addr(), 2*time.Second)
+	if err == nil {
+		defer c3.Close()
+		_ = c3.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		_, _ = c3.Write([]byte{0x05, 0x01, 0x00})
+		var buf [2]byte
+		_, rErr := io.ReadFull(c3, buf[:])
+		if rErr == nil || strings.Contains(rErr.Error(), "i/o timeout") {
+			t.Fatalf("expected 3rd connection closed due to MaxConns=2, got read=%x err=%v", buf, rErr)
 		}
 	}
 }

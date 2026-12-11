@@ -178,6 +178,8 @@ func startEchoServer(t *testing.T) string {
 }
 
 func TestConnectMultiHopPasswordAndEncryptedKey(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	_, clientPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("gen client key: %v", err)
@@ -252,6 +254,8 @@ func TestConnectMultiHopPasswordAndEncryptedKey(t *testing.T) {
 }
 
 func TestConnectErrorReportsExactHopAndCleansUp(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	hop1 := startTestSSHServer(t, "u1", "pw1", nil)
 	hop2 := startTestSSHServer(t, "u2", "pw2", nil)
 	h1, p1 := splitHostPort(t, hop1.addr)
@@ -269,6 +273,8 @@ func TestConnectErrorReportsExactHopAndCleansUp(t *testing.T) {
 }
 
 func TestKeepAliveRTTCallbackAndPing(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	hop1 := startTestSSHServer(t, "u1", "pw1", nil)
 	h1, p1 := splitHostPort(t, hop1.addr)
 
@@ -311,6 +317,8 @@ func TestKeepAliveRTTCallbackAndPing(t *testing.T) {
 }
 
 func TestProbeMultiHopSuccessAndErrorReporting(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	hop1 := startTestSSHServer(t, "u1", "pw1", nil)
 	hop2 := startTestSSHServer(t, "u2", "pw2", nil)
 	h1, p1 := splitHostPort(t, hop1.addr)
@@ -347,6 +355,96 @@ func TestProbeMultiHopSuccessAndErrorReporting(t *testing.T) {
 	}, 2*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "第 1 跳") {
 		t.Fatalf("expected hop 1 failure message, got: %v", err)
+	}
+}
+
+func TestTOFUHostKeyPinAndRejectMismatch(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	// 1. 首次连接：自动钉选服务端主机公钥
+	srv1 := startTestSSHServer(t, "u1", "pw1", nil)
+	h1, p1 := splitHostPort(t, srv1.addr)
+	khPath := filepath.Join(t.TempDir(), "known_hosts")
+
+	var logs []string
+	cb := NewTOFUHostKeyCallback(khPath, func(level, msg string) {
+		logs = append(logs, level+":"+msg)
+	})
+
+	c1, err := Connect(context.Background(), []config.HopConfig{
+		{ID: "1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+	}, Options{
+		DialTimeout:     3 * time.Second,
+		HostKeyCallback: cb,
+	})
+	if err != nil {
+		t.Fatalf("initial TOFU Connect failed: %v", err)
+	}
+	c1.Close()
+
+	if _, statErr := os.Stat(khPath); statErr != nil {
+		t.Fatalf("expected known_hosts created at %s: %v", khPath, statErr)
+	}
+
+	// 2. 同公钥二次连接：应通过校验
+	c2, err := Connect(context.Background(), []config.HopConfig{
+		{ID: "1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+	}, Options{
+		DialTimeout:     3 * time.Second,
+		HostKeyCallback: cb,
+	})
+	if err != nil {
+		t.Fatalf("repeat Connect with pinned key failed: %v", err)
+	}
+	c2.Close()
+
+	// 3. 同一 host:port 更换主机密钥（模拟 MITM）：必须拒绝连接
+	srv1.listener.Close()
+	_, newHostPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("gen new host key: %v", err)
+	}
+	newSigner, err := ssh.NewSignerFromKey(newHostPriv)
+	if err != nil {
+		t.Fatalf("new signer: %v", err)
+	}
+	srvCfg := &ssh.ServerConfig{
+		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			return nil, nil
+		},
+	}
+	srvCfg.AddHostKey(newSigner)
+
+	ln2, err := net.Listen("tcp", fmt.Sprintf("%s:%d", h1, p1))
+	if err != nil {
+		t.Skipf("cannot rebind %s:%d to simulate key change: %v", h1, p1, err)
+	}
+	defer ln2.Close()
+	go func() {
+		for {
+			raw, err := ln2.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				sc, _, _, err := ssh.NewServerConn(conn, srvCfg)
+				if err == nil {
+					_ = sc.Close()
+				}
+			}(raw)
+		}
+	}()
+
+	_, err = Connect(context.Background(), []config.HopConfig{
+		{ID: "1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+	}, Options{
+		DialTimeout:     3 * time.Second,
+		HostKeyCallback: cb,
+	})
+	if err == nil {
+		t.Fatal("expected Connect to fail on host key mismatch")
 	}
 }
 

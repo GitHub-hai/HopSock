@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -77,9 +79,9 @@ func TestCheckUpdateWithMockServer(t *testing.T) {
 			Body:    "- 新增自动更新\n- 修复若干问题",
 			HTMLURL: "https://github.com/GitHub-hai/HopSock/releases/tag/v1.2.0",
 			Assets: []githubAsset{
-				{Name: "hopsock-windows-amd64.exe", BrowserDownloadURL: "https://example.com/hopsock-windows-amd64.exe"},
-				{Name: "hopsock-linux-amd64.tar.gz", BrowserDownloadURL: "https://example.com/hopsock-linux-amd64.tar.gz"},
-				{Name: "hopsock-macos-universal.zip", BrowserDownloadURL: "https://example.com/hopsock-macos-universal.zip"},
+				{Name: "hopsock-windows-amd64.exe", BrowserDownloadURL: "https://github.com/GitHub-hai/HopSock/releases/download/v1.2.0/hopsock-windows-amd64.exe"},
+				{Name: "hopsock-linux-amd64.tar.gz", BrowserDownloadURL: "https://github.com/GitHub-hai/HopSock/releases/download/v1.2.0/hopsock-linux-amd64.tar.gz"},
+				{Name: "hopsock-macos-universal.zip", BrowserDownloadURL: "https://github.com/GitHub-hai/HopSock/releases/download/v1.2.0/hopsock-macos-universal.zip"},
 			},
 		})
 	}))
@@ -111,8 +113,75 @@ func TestCheckUpdateWithMockServer(t *testing.T) {
 		t.Fatalf("unexpected versions: %+v", info)
 	}
 	wantAsset := expectedAssetName(runtime.GOOS)
-	if wantAsset != "" && info.DownloadURL != "https://example.com/"+wantAsset {
+	if wantAsset != "" && info.DownloadURL != "https://github.com/GitHub-hai/HopSock/releases/download/v1.2.0/"+wantAsset {
 		t.Fatalf("expected DownloadURL for %s, got %q", wantAsset, info.DownloadURL)
+	}
+}
+
+func TestValidateUpdateDownloadURL(t *testing.T) {
+	valid := []string{
+		"https://github.com/GitHub-hai/HopSock/releases/download/v1.0.6/hopsock-windows-amd64.exe",
+		"https://objects.githubusercontent.com/github-production-release-asset-123/hopsock.exe",
+		"https://release-assets.githubusercontent.com/asset/123",
+	}
+	for _, u := range valid {
+		if err := validateUpdateDownloadURL(u); err != nil {
+			t.Errorf("expected valid update URL %q, got err: %v", u, err)
+		}
+	}
+
+	invalid := []string{
+		"http://github.com/GitHub-hai/HopSock/releases/download/v1.0.6/hopsock.exe",
+		"https://evil.example.com/hopsock.exe",
+		"http://127.0.0.1:8080/hopsock.exe",
+		"file:///C:/Windows/System32/cmd.exe",
+	}
+	for _, u := range invalid {
+		if err := validateUpdateDownloadURL(u); err == nil {
+			t.Errorf("expected error for untrusted update URL %q", u)
+		}
+	}
+}
+
+func TestValidateReleaseHTMLURL(t *testing.T) {
+	repo := "https://github.com/GitHub-hai/HopSock"
+	fallback := "https://github.com/GitHub-hai/HopSock/releases/latest"
+
+	if got := validateReleaseHTMLURL("https://github.com/GitHub-hai/HopSock/releases/tag/v1.0.6", repo); got != "https://github.com/GitHub-hai/HopSock/releases/tag/v1.0.6" {
+		t.Fatalf("expected valid release URL preserved, got %q", got)
+	}
+	for _, bad := range []string{
+		"javascript:alert(1)",
+		"ms-msdt:/id PCWDiagnostic",
+		"https://evil.example.com/phish",
+		"https://github.com/other/repo/releases/tag/v1.0.0",
+	} {
+		if got := validateReleaseHTMLURL(bad, repo); got != fallback {
+			t.Fatalf("expected fallback for %q, got %q", bad, got)
+		}
+	}
+}
+
+func TestVerifyFileSHA256AndParseSums(t *testing.T) {
+	dir := t.TempDir()
+	binPath := filepath.Join(dir, "hopsock.bin")
+	payload := []byte("hopsock-release-binary")
+	if err := os.WriteFile(binPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(payload)
+	sum := hex.EncodeToString(digest[:])
+	sumsFile := []byte("0000000000000000000000000000000000000000000000000000000000000000  other.zip\n" + sum + "  *hopsock-windows-amd64.exe\n")
+
+	parsed, err := parseSHA256Sums(sumsFile, "hopsock-windows-amd64.exe")
+	if err != nil {
+		t.Fatalf("parseSHA256Sums failed: %v", err)
+	}
+	if err := verifyFileSHA256(binPath, parsed); err != nil {
+		t.Fatalf("expected valid hash to verify, got: %v", err)
+	}
+	if err := verifyFileSHA256(binPath, "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"); err == nil {
+		t.Fatal("expected verifyFileSHA256 to reject mismatched hash")
 	}
 }
 

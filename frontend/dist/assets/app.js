@@ -155,6 +155,9 @@ const I18N = {
     bindReason_in_use: "端口已被占用",
     bindReason_permission: "权限不足（请尝试高位端口或管理员权限）",
     bindReason_unavailable: "网卡地址不可用",
+    proxyAuthUserPlaceholder: "代理认证用户（选填）",
+    proxyAuthPassPlaceholder: "代理密码（留空免密）",
+    lanNoAuthWarn: "局域网无认证开放",
   },
   en: {
     checkUpdateTip: "Check for updates",
@@ -312,6 +315,9 @@ const I18N = {
     bindReason_in_use: "Port already in use",
     bindReason_permission: "Permission denied (try a higher port or admin privileges)",
     bindReason_unavailable: "Interface address unavailable",
+    proxyAuthUserPlaceholder: "Proxy user (optional)",
+    proxyAuthPassPlaceholder: "Proxy password (optional)",
+    lanNoAuthWarn: "LAN open without auth",
   },
 };
 
@@ -330,6 +336,8 @@ document.addEventListener("alpine:init", () => {
           listenAddr: "127.0.0.1",
           listenPort: 10808,
           protocol: "mixed",
+          proxy_user: "",
+          proxy_pass: "",
           hops: [
             {
               id: "hop-1",
@@ -520,6 +528,8 @@ document.addEventListener("alpine:init", () => {
           listenAddr: t.listenAddr === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1",
           listenPort: Number(t.listenPort) || 10808,
           protocol: t.protocol || "mixed",
+          proxy_user: typeof t.proxy_user === "string" ? t.proxy_user : "",
+          proxy_pass: typeof t.proxy_pass === "string" ? t.proxy_pass : "",
           hops,
         };
       });
@@ -574,6 +584,8 @@ document.addEventListener("alpine:init", () => {
         listenAddr: "127.0.0.1",
         listenPort: port || 10808,
         protocol: "mixed",
+        proxy_user: "",
+        proxy_pass: "",
         hops: [this.createEmptyHop(1)],
       };
     },
@@ -1040,6 +1052,8 @@ document.addEventListener("alpine:init", () => {
         listenAddr: src.listenAddr,
         listenPort: nextPort,
         protocol: src.protocol,
+        proxy_user: src.proxy_user || "",
+        proxy_pass: src.proxy_pass || "",
         hops: src.hops.map((h, i) => ({
           ...h,
           id: `hop-${Date.now()}-${i + 1}`,
@@ -1103,6 +1117,8 @@ document.addEventListener("alpine:init", () => {
           listenAddr: t.listenAddr === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1",
           listenPort: Math.max(1, Math.min(65535, parseInt(t.listenPort, 10) || 10808)),
           protocol: t.protocol || "mixed",
+          proxy_user: (t.proxy_user || "").trim(),
+          proxy_pass: t.proxy_pass || "",
           hops: t.hops.map((h, i) => ({
             id: h.id || `hop-${tIdx + 1}-${i + 1}`,
             saved_host_id: (h.saved_host_id || "").trim(),

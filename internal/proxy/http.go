@@ -3,6 +3,7 @@ package proxy
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
@@ -41,11 +42,15 @@ func newChanListener(addr net.Addr) *chanListener {
 }
 
 func (l *chanListener) Enqueue(c net.Conn) bool {
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
 	select {
 	case <-l.closed:
 		return false
 	case l.ch <- c:
 		return true
+	case <-timer.C:
+		return false
 	}
 }
 
@@ -72,7 +77,7 @@ func (l *chanListener) Addr() net.Addr {
 	return l.addr
 }
 
-func newHTTPHandler(baseCtx context.Context, dial DialFunc, onLog LogFunc) http.Handler {
+func newHTTPHandler(baseCtx context.Context, dial DialFunc, onLog LogFunc, auth ProxyAuth) http.Handler {
 	transport := &http.Transport{
 		DialContext:           dial,
 		ForceAttemptHTTP2:     false,
@@ -84,12 +89,33 @@ func newHTTPHandler(baseCtx context.Context, dial DialFunc, onLog LogFunc) http.
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if auth.Enabled() && !checkHTTPProxyAuth(r.Header.Get("Proxy-Authorization"), auth) {
+			w.Header().Set("Proxy-Authenticate", `Basic realm="HopSock"`)
+			http.Error(w, "Proxy Authentication Required", http.StatusProxyAuthRequired)
+			return
+		}
 		if r.Method == http.MethodConnect {
 			handleHTTPConnect(baseCtx, w, r, dial, onLog)
 			return
 		}
 		handleHTTPForward(w, r, transport, onLog)
 	})
+}
+
+func checkHTTPProxyAuth(headerVal string, auth ProxyAuth) bool {
+	const prefix = "Basic "
+	if len(headerVal) < len(prefix) || !strings.EqualFold(headerVal[:len(prefix)], prefix) {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(headerVal[len(prefix):]))
+	if err != nil {
+		return false
+	}
+	user, pass, ok := strings.Cut(string(raw), ":")
+	if !ok {
+		return false
+	}
+	return auth.Match(user, pass)
 }
 
 func handleHTTPConnect(baseCtx context.Context, w http.ResponseWriter, r *http.Request, dial DialFunc, onLog LogFunc) {
@@ -134,14 +160,12 @@ func handleHTTPConnect(baseCtx context.Context, w http.ResponseWriter, r *http.R
 }
 
 func handleHTTPForward(w http.ResponseWriter, r *http.Request, transport *http.Transport, onLog LogFunc) {
+	if r.URL == nil || !r.URL.IsAbs() || r.URL.Host == "" {
+		http.Error(w, "Bad Request: absolute URI required for HTTP proxy", http.StatusBadRequest)
+		return
+	}
 	outReq := r.Clone(r.Context())
 	outReq.RequestURI = ""
-	if outReq.URL.Scheme == "" {
-		outReq.URL.Scheme = "http"
-	}
-	if outReq.URL.Host == "" {
-		outReq.URL.Host = r.Host
-	}
 	removeHopByHopHeaders(outReq.Header)
 
 	resp, err := transport.RoundTrip(outReq)

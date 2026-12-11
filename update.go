@@ -4,6 +4,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +25,10 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-var githubAPIBaseURL = "https://api.github.com"
+var (
+	githubAPIBaseURL          = "https://api.github.com"
+	allowLoopbackUpdateForTest bool
+)
 
 // UpdateInfo 描述 GitHub 最新版本检查结果及当前平台匹配到的下载直链。
 type UpdateInfo struct {
@@ -193,12 +199,27 @@ func matchReleaseAsset(assets []githubAsset, goos string) string {
 	return ""
 }
 
+func matchChecksumAsset(assets []githubAsset) string {
+	for _, asset := range assets {
+		if strings.EqualFold(strings.TrimSpace(asset.Name), "SHA256SUMS.txt") {
+			return strings.TrimSpace(asset.BrowserDownloadURL)
+		}
+	}
+	return ""
+}
+
 func newUpdateHTTPClient(timeout time.Duration) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = http.ProxyFromEnvironment
 	return &http.Client{
 		Timeout:   timeout,
 		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("too many update redirects")
+			}
+			return validateUpdateDownloadURL(req.URL.String())
+		},
 	}
 }
 
@@ -252,13 +273,28 @@ func (a *App) CheckUpdate() (*UpdateInfo, error) {
 		return nil, fmt.Errorf("解析 GitHub Release 响应失败: %w", err)
 	}
 
-	htmlURL := strings.TrimSpace(rel.HTMLURL)
-	if htmlURL == "" {
-		htmlURL = fallbackURL
+	htmlURL := validateReleaseHTMLURL(rel.HTMLURL, RepoURL)
+	assetName := expectedAssetName(goruntime.GOOS)
+	dlURL := matchReleaseAsset(rel.Assets, goruntime.GOOS)
+	if dlURL != "" {
+		if err := validateUpdateDownloadURL(dlURL); err != nil {
+			a.appendGlobalLog("warn", "Rejected untrusted update download URL: "+err.Error())
+			dlURL = ""
+		}
+	}
+	sumURL := matchChecksumAsset(rel.Assets)
+	if sumURL != "" {
+		if err := validateUpdateDownloadURL(sumURL); err != nil {
+			a.appendGlobalLog("warn", "Rejected untrusted update checksum URL: "+err.Error())
+			sumURL = ""
+		}
 	}
 
 	a.mu.Lock()
 	a.latestReleaseURL = htmlURL
+	a.latestDownloadURL = dlURL
+	a.latestChecksumURL = sumURL
+	a.latestAssetName = assetName
 	a.mu.Unlock()
 
 	latestTag := strings.TrimSpace(rel.TagName)
@@ -273,8 +309,36 @@ func (a *App) CheckUpdate() (*UpdateInfo, error) {
 		LatestVersion:  latestTag,
 		ReleaseNotes:   rel.Body,
 		HTMLURL:        htmlURL,
-		DownloadURL:    matchReleaseAsset(rel.Assets, goruntime.GOOS),
+		DownloadURL:    dlURL,
 	}, nil
+}
+
+var allowedUpdateHosts = map[string]struct{}{
+	"github.com":                           {},
+	"objects.githubusercontent.com":        {},
+	"release-assets.githubusercontent.com": {},
+	"github-releases.githubusercontent.com": {},
+}
+
+func validateReleaseHTMLURL(rawURL, repoURL string) string {
+	fallback := strings.TrimRight(repoURL, "/") + "/releases/latest"
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return fallback
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || !strings.EqualFold(u.Hostname(), "github.com") {
+		return fallback
+	}
+	owner, repo, err := parseGitHubRepo(repoURL)
+	if err != nil {
+		return fallback
+	}
+	prefix := "/" + strings.ToLower(owner) + "/" + strings.ToLower(repo) + "/"
+	if !strings.HasPrefix(strings.ToLower(u.Path), prefix) {
+		return fallback
+	}
+	return trimmed
 }
 
 func validateUpdateDownloadURL(rawURL string) error {
@@ -282,15 +346,18 @@ func validateUpdateDownloadURL(rawURL string) error {
 	if err != nil {
 		return fmt.Errorf("无效的下载地址: %w", err)
 	}
+	host := strings.ToLower(u.Hostname())
 	switch strings.ToLower(u.Scheme) {
 	case "https":
-		return nil
-	case "http":
-		host := strings.ToLower(u.Hostname())
-		if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+		if _, ok := allowedUpdateHosts[host]; ok {
 			return nil
 		}
-		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		if allowLoopbackUpdateForTest && isLoopbackHost(host) {
+			return nil
+		}
+		return fmt.Errorf("不受信任的更新下载域名: %s", host)
+	case "http":
+		if allowLoopbackUpdateForTest && isLoopbackHost(host) {
 			return nil
 		}
 		return errors.New("出于安全要求，仅允许 HTTPS 下载地址")
@@ -299,8 +366,93 @@ func validateUpdateDownloadURL(rawURL string) error {
 	}
 }
 
-// ApplyUpdate 下载并应用新版本（Windows/Linux 支持自动替换并重启，macOS 打开 Release 页面）。
-func (a *App) ApplyUpdate(downloadURL string) error {
+func isLoopbackHost(host string) bool {
+	if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
+func parseSHA256Sums(data []byte, assetName string) (string, error) {
+	lines := strings.Split(string(data), "\n")
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		hashHex := strings.ToLower(strings.TrimSpace(fields[0]))
+		name := strings.TrimPrefix(strings.TrimSpace(fields[len(fields)-1]), "*")
+		name = filepath.Base(name)
+		if strings.EqualFold(name, assetName) {
+			if len(hashHex) != sha256.Size*2 {
+				return "", fmt.Errorf("invalid sha256 length for %s", assetName)
+			}
+			if _, err := hex.DecodeString(hashHex); err != nil {
+				return "", fmt.Errorf("invalid sha256 hex for %s: %w", assetName, err)
+			}
+			return hashHex, nil
+		}
+	}
+	return "", fmt.Errorf("未在 SHA256SUMS.txt 中找到 %s 的校验值", assetName)
+}
+
+func (a *App) fetchExpectedSHA256(checksumURL, assetName string) (string, error) {
+	if strings.TrimSpace(checksumURL) == "" {
+		return "", errors.New("当前版本未提供 SHA256SUMS.txt 校验文件，已阻止自动更新（请前往 GitHub Release 手动下载）")
+	}
+	if err := validateUpdateDownloadURL(checksumURL); err != nil {
+		return "", err
+	}
+	req, err := http.NewRequest(http.MethodGet, checksumURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "HopSock/"+Version)
+
+	client := newUpdateHTTPClient(15 * time.Second)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("获取 SHA256SUMS.txt 失败: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("获取 SHA256SUMS.txt 失败，状态码: %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return "", fmt.Errorf("读取 SHA256SUMS.txt 失败: %w", err)
+	}
+	return parseSHA256Sums(body, assetName)
+}
+
+func verifyFileSHA256(path, expectedHex string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("打开更新文件校验失败: %w", err)
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return fmt.Errorf("计算 SHA-256 失败: %w", err)
+	}
+	actual := strings.ToLower(hex.EncodeToString(h.Sum(nil)))
+	if subtle.ConstantTimeCompare([]byte(actual), []byte(strings.ToLower(expectedHex))) != 1 {
+		return errors.New("更新文件 SHA-256 完整性校验失败，已中止安装")
+	}
+	return nil
+}
+
+// ApplyUpdate 下载并应用新版本（Windows/Linux 验证 SHA-256 后自动替换并重启，macOS 打开 Release 页面）。
+func (a *App) ApplyUpdate(_ string) error {
 	if !a.updating.CompareAndSwap(false, true) {
 		return errors.New("正在执行更新，请勿重复操作")
 	}
@@ -308,12 +460,15 @@ func (a *App) ApplyUpdate(downloadURL string) error {
 
 	a.mu.Lock()
 	releaseURL := a.latestReleaseURL
+	cachedDownloadURL := a.latestDownloadURL
+	cachedChecksumURL := a.latestChecksumURL
+	cachedAssetName := a.latestAssetName
 	a.mu.Unlock()
 	if releaseURL == "" {
 		releaseURL = strings.TrimRight(RepoURL, "/") + "/releases/latest"
 	}
 
-	cleanURL := strings.TrimSpace(downloadURL)
+	cleanURL := strings.TrimSpace(cachedDownloadURL)
 	if goruntime.GOOS == "darwin" || cleanURL == "" {
 		if a.ctx != nil {
 			runtime.BrowserOpenURL(a.ctx, releaseURL)
@@ -322,6 +477,15 @@ func (a *App) ApplyUpdate(downloadURL string) error {
 	}
 
 	if err := validateUpdateDownloadURL(cleanURL); err != nil {
+		a.appendGlobalLog("error", "Update aborted: "+err.Error())
+		return err
+	}
+	if cachedAssetName == "" {
+		cachedAssetName = expectedAssetName(goruntime.GOOS)
+	}
+	expectedHash, err := a.fetchExpectedSHA256(cachedChecksumURL, cachedAssetName)
+	if err != nil {
+		a.appendGlobalLog("error", "Update checksum fetch failed: "+err.Error())
 		return err
 	}
 
@@ -333,6 +497,12 @@ func (a *App) ApplyUpdate(downloadURL string) error {
 
 	downloadedPath, err := a.downloadUpdateFile(cleanURL, exeDir)
 	if err != nil {
+		a.appendGlobalLog("error", "Update download failed: "+err.Error())
+		return err
+	}
+	if err := verifyFileSHA256(downloadedPath, expectedHash); err != nil {
+		_ = os.Remove(downloadedPath)
+		a.appendGlobalLog("error", "Update SHA-256 verification failed: "+err.Error())
 		return err
 	}
 

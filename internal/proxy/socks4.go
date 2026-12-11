@@ -16,8 +16,15 @@ const (
 	socks4Rejected   = 0x5B
 )
 
-func handleSOCKS4(ctx context.Context, conn *peekConn, dial DialFunc, onLog LogFunc) {
+func handleSOCKS4(ctx context.Context, conn *peekConn, dial DialFunc, onLog LogFunc, auth ProxyAuth) {
 	defer conn.Close()
+	if auth.Enabled() {
+		_, _ = conn.Write([]byte{0x00, socks4Rejected, 0, 0, 0, 0, 0, 0})
+		if onLog != nil {
+			onLog("warn", "Rejected SOCKS4 connection because proxy authentication is enabled (use SOCKS5 or HTTP)")
+		}
+		return
+	}
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 
 	// VN(1) + CD(1) + DSTPORT(2) + DSTIP(4)

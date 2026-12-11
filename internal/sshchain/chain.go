@@ -31,6 +31,7 @@ type Options struct {
 	KeepAliveInterval time.Duration
 	KeepAliveTimeout  time.Duration
 	KeepAliveMaxMiss  int
+	HostKeyCallback   ssh.HostKeyCallback
 	OnLog             func(level, msg string)
 	OnDisconnect      func(hopIndex int, err error)
 	OnLatency         func(rttMs int64)
@@ -103,10 +104,14 @@ func Connect(ctx context.Context, hops []config.HopConfig, opts Options) (*Chain
 			return nil, fmt.Errorf("hop #%d auth config error: %w", hopIdx, err)
 		}
 
+		hostKeyCB := opts.HostKeyCallback
+		if hostKeyCB == nil {
+			hostKeyCB = DefaultTOFUHostKeyCallback(opts.OnLog)
+		}
 		sshCfg := &ssh.ClientConfig{
 			User:            hop.Username,
 			Auth:            authMethods,
-			HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+			HostKeyCallback: hostKeyCB,
 			Timeout:         opts.DialTimeout,
 		}
 
@@ -491,7 +496,7 @@ func ProbeWithLogReason(ctx context.Context, hops []config.HopConfig, dialTimeou
 		sshCfg := &ssh.ClientConfig{
 			User:            user,
 			Auth:            authMethods,
-			HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+			HostKeyCallback: DefaultTOFUHostKeyCallback(nil),
 			Timeout:         dialTimeout,
 		}
 
@@ -542,6 +547,10 @@ func formatProbeErrors(hopIdx int, addr, stage string, err error) (error, string
 	}
 
 	if stage == "ssh" {
+		var mismatchErr *HostKeyMismatchError
+		if errors.As(err, &mismatchErr) {
+			return fmt.Errorf("第 %d 跳 (%s) 主机密钥变更（疑似中间人攻击）", hopIdx, addr), "ssh host key mismatch (possible MITM)"
+		}
 		if strings.Contains(lower, "unable to authenticate") || strings.Contains(lower, "permission denied") || strings.Contains(lower, "no supported methods remain") {
 			return fmt.Errorf("第 %d 跳 (%s) 认证失败", hopIdx, addr), "ssh authentication failed"
 		}

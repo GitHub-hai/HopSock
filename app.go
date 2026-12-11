@@ -150,11 +150,14 @@ type App struct {
 	trayDiscItem     *systray.MenuItem
 	trayQuitItem     *systray.MenuItem
 	updating         atomic.Bool
-	windowReady      atomic.Bool
-	isMaximized      atomic.Bool
-	latestReleaseURL string
-	releaseLock      func()
-	releaseLockOnce  sync.Once
+	windowReady       atomic.Bool
+	isMaximized       atomic.Bool
+	latestReleaseURL  string
+	latestDownloadURL string
+	latestChecksumURL string
+	latestAssetName   string
+	releaseLock       func()
+	releaseLockOnce   sync.Once
 }
 
 // SetInstanceLockRelease 注册单实例锁释放回调，供自更新重启新进程前提前释放互斥锁。
@@ -796,9 +799,16 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	inst.mu.Unlock()
 
 	// 3. 将所有已绑定监听器接入多协议代理服务
-	srv, err := proxy.StartWithListeners(activeListeners, target.Protocol, chain.DialContext, func(level, msg string) {
+	proxyAuth := proxy.ProxyAuth{
+		Username: target.ProxyUser,
+		Password: target.ProxyPass,
+	}
+	if target.ListenAddr == "0.0.0.0" && !proxyAuth.Enabled() {
+		a.appendTunnelLog(inst, "warn", fmt.Sprintf("Tunnel [%s] exposed on 0.0.0.0 without proxy authentication", displayName))
+	}
+	srv, err := proxy.StartWithOptions(activeListeners, target.Protocol, chain.DialContext, func(level, msg string) {
 		a.appendTunnelLog(inst, level, msg)
-	})
+	}, proxy.ServerOptions{Auth: proxyAuth})
 	if err != nil {
 		proxy.CloseListeners(activeListeners)
 		chain.Close()

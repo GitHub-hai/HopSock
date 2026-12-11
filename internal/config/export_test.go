@@ -58,8 +58,8 @@ func TestBuildExportPayloadSanitizesSecretsAndIDs(t *testing.T) {
 	if doc.Tunnel.ListenPort != 1088 || len(doc.Tunnel.Hops) != 2 {
 		t.Fatalf("unexpected tunnel fields: %+v", doc.Tunnel)
 	}
-	if doc.Tunnel.Hops[0].Password != "" || doc.Tunnel.Hops[1].Passphrase != "" {
-		t.Fatalf("expected empty secrets in exported hops")
+	if doc.Tunnel.Hops[0].Password != "" || doc.Tunnel.Hops[1].Passphrase != "" || doc.Tunnel.Hops[1].KeyPath != "" {
+		t.Fatalf("expected empty secrets and key_path in exported hops: %+v", doc.Tunnel.Hops)
 	}
 }
 
@@ -78,9 +78,9 @@ func TestParseImportPayloadValidatesAndDoubleClearsSecrets(t *testing.T) {
         "host": "1.2.3.4",
         "port": 22,
         "username": "ubuntu",
-        "auth_type": "password",
+        "auth_type": "key",
         "password": "injected-password",
-        "key_path": "",
+        "key_path": "~/.ssh/id_ed25519",
         "passphrase": "injected-passphrase"
       }
     ]
@@ -91,14 +91,14 @@ func TestParseImportPayloadValidatesAndDoubleClearsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseImportPayload failed: %v", err)
 	}
-	if !hasPwd {
-		t.Fatalf("expected hasPasswordAuth=true")
+	if hasPwd {
+		t.Fatalf("expected hasPasswordAuth=false for key auth")
 	}
 	if tun.ID == "" || tun.Hops[0].ID == "" || tun.Hops[0].SavedHostID != "" {
 		t.Fatalf("unexpected IDs on imported tunnel: %+v", tun)
 	}
-	if tun.Hops[0].Password != "" || tun.Hops[0].Passphrase != "" {
-		t.Fatalf("expected imported secrets cleared, got pw=%q pp=%q", tun.Hops[0].Password, tun.Hops[0].Passphrase)
+	if tun.Hops[0].Password != "" || tun.Hops[0].Passphrase != "" || tun.Hops[0].KeyPath != "" {
+		t.Fatalf("expected imported secrets and key_path cleared, got pw=%q pp=%q kp=%q", tun.Hops[0].Password, tun.Hops[0].Passphrase, tun.Hops[0].KeyPath)
 	}
 
 	// 非法文件应报错

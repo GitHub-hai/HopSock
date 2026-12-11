@@ -13,6 +13,7 @@ import (
 const (
 	socks5Ver         = 0x05
 	socks5AuthNone    = 0x00
+	socks5AuthUser    = 0x02
 	socks5AuthNoMatch = 0xFF
 	socks5CmdConnect  = 0x01
 	socks5AtypIPv4    = 0x01
@@ -20,7 +21,7 @@ const (
 	socks5AtypIPv6    = 0x04
 )
 
-func handleSOCKS5(ctx context.Context, conn *peekConn, dial DialFunc, onLog LogFunc) {
+func handleSOCKS5(ctx context.Context, conn *peekConn, dial DialFunc, onLog LogFunc, auth ProxyAuth) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 
@@ -37,19 +38,39 @@ func handleSOCKS5(ctx context.Context, conn *peekConn, dial DialFunc, onLog LogF
 		return
 	}
 
-	hasNoAuth := false
-	for _, m := range methods {
-		if m == socks5AuthNone {
-			hasNoAuth = true
-			break
+	if auth.Enabled() {
+		hasUserPass := false
+		for _, m := range methods {
+			if m == socks5AuthUser {
+				hasUserPass = true
+				break
+			}
 		}
-	}
-	if !hasNoAuth {
-		_, _ = conn.Write([]byte{socks5Ver, socks5AuthNoMatch})
-		return
-	}
-	if _, err := conn.Write([]byte{socks5Ver, socks5AuthNone}); err != nil {
-		return
+		if !hasUserPass {
+			_, _ = conn.Write([]byte{socks5Ver, socks5AuthNoMatch})
+			return
+		}
+		if _, err := conn.Write([]byte{socks5Ver, socks5AuthUser}); err != nil {
+			return
+		}
+		if !verifySOCKS5UserPass(conn, auth) {
+			return
+		}
+	} else {
+		hasNoAuth := false
+		for _, m := range methods {
+			if m == socks5AuthNone {
+				hasNoAuth = true
+				break
+			}
+		}
+		if !hasNoAuth {
+			_, _ = conn.Write([]byte{socks5Ver, socks5AuthNoMatch})
+			return
+		}
+		if _, err := conn.Write([]byte{socks5Ver, socks5AuthNone}); err != nil {
+			return
+		}
 	}
 
 	// 2. 请求：VER + CMD + RSV + ATYP + DST.ADDR + DST.PORT
@@ -124,4 +145,32 @@ func handleSOCKS5(ctx context.Context, conn *peekConn, dial DialFunc, onLog LogF
 	}
 
 	relay(conn, remote)
+}
+
+func verifySOCKS5UserPass(conn *peekConn, auth ProxyAuth) bool {
+	var verLen [2]byte
+	if _, err := io.ReadFull(conn, verLen[:]); err != nil || verLen[0] != 0x01 {
+		_, _ = conn.Write([]byte{0x01, 0x01})
+		return false
+	}
+	uBuf := make([]byte, int(verLen[1]))
+	if _, err := io.ReadFull(conn, uBuf); err != nil {
+		return false
+	}
+	var pLen [1]byte
+	if _, err := io.ReadFull(conn, pLen[:]); err != nil {
+		return false
+	}
+	pBuf := make([]byte, int(pLen[0]))
+	if _, err := io.ReadFull(conn, pBuf); err != nil {
+		return false
+	}
+	if !auth.Match(string(uBuf), string(pBuf)) {
+		_, _ = conn.Write([]byte{0x01, 0x01})
+		return false
+	}
+	if _, err := conn.Write([]byte{0x01, 0x00}); err != nil {
+		return false
+	}
+	return true
 }

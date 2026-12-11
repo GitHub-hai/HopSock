@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -45,7 +45,7 @@ jobs:
       - name: Install Wails CLI
         shell: bash
         run: |
-          go install github.com/wailsapp/wails/v2/cmd/wails@latest
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Run tests
@@ -89,6 +89,8 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Download build artifacts
@@ -96,6 +98,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          cd dist
+          sha256sum hopsock-windows-amd64.exe hopsock-macos-universal.zip hopsock-linux-amd64.tar.gz > SHA256SUMS.txt
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
@@ -105,3 +113,4 @@ jobs:
             dist/hopsock-windows-amd64.exe
             dist/hopsock-macos-universal.zip
             dist/hopsock-linux-amd64.tar.gz
+            dist/SHA256SUMS.txt

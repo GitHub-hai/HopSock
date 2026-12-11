@@ -2,16 +2,47 @@ package proxy
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"hopsock/internal/config"
 )
+
+const defaultMaxProxyConns = 512
+
+// ProxyAuth 配置本地代理可选的用户名/密码认证（为空时保持免认证）。
+type ProxyAuth struct {
+	Username string
+	Password string
+}
+
+// Enabled 返回是否启用了本地代理认证。
+func (a ProxyAuth) Enabled() bool {
+	return a.Username != "" || a.Password != ""
+}
+
+// Match 使用恒定时间比较验证客户端提供的用户名与密码。
+func (a ProxyAuth) Match(user, pass string) bool {
+	if !a.Enabled() {
+		return true
+	}
+	uOK := subtle.ConstantTimeCompare([]byte(user), []byte(a.Username)) == 1
+	pOK := subtle.ConstantTimeCompare([]byte(pass), []byte(a.Password)) == 1
+	return uOK && pOK
+}
+
+// ServerOptions 控制本地代理服务器的认证与并发连接数限制。
+type ServerOptions struct {
+	Auth     ProxyAuth
+	MaxConns int
+}
 
 // DialFunc 定义出站 TCP 拨号器（通常绑定到 sshchain.Chain.DialContext）。
 type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -25,6 +56,9 @@ type Server struct {
 	httpLn     *chanListener
 	httpServer *http.Server
 	proto      config.ProtocolType
+	auth       ProxyAuth
+	connSem    chan struct{}
+	lastLimitLog atomic.Int64
 	dial       DialFunc
 	onLog      LogFunc
 
@@ -50,15 +84,27 @@ func Start(listenAddr string, listenPort int, proto config.ProtocolType, dial Di
 
 // StartWithListeners 基于已成功绑定的多组 net.Listener 启动本地多协议代理服务。
 func StartWithListeners(listeners []net.Listener, proto config.ProtocolType, dial DialFunc, onLog LogFunc) (*Server, error) {
+	return StartWithOptions(listeners, proto, dial, onLog, ServerOptions{})
+}
+
+// StartWithOptions 基于自定义选项（认证与最大并发连接数）启动本地多协议代理服务。
+func StartWithOptions(listeners []net.Listener, proto config.ProtocolType, dial DialFunc, onLog LogFunc, opts ServerOptions) (*Server, error) {
 	if len(listeners) == 0 {
 		return nil, errors.New("at least 1 local listener is required")
+	}
+
+	maxConns := opts.MaxConns
+	if maxConns <= 0 {
+		maxConns = defaultMaxProxyConns
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	httpLn := newChanListener(listeners[0].Addr())
 	httpSrv := &http.Server{
-		Handler:           newHTTPHandler(ctx, dial, onLog),
+		Handler:           newHTTPHandler(ctx, dial, onLog, opts.Auth),
 		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	s := &Server{
@@ -66,6 +112,8 @@ func StartWithListeners(listeners []net.Listener, proto config.ProtocolType, dia
 		httpLn:     httpLn,
 		httpServer: httpSrv,
 		proto:      proto,
+		auth:       opts.Auth,
+		connSem:    make(chan struct{}, maxConns),
 		dial:       dial,
 		onLog:      onLog,
 		ctx:        ctx,
@@ -114,7 +162,19 @@ func (s *Server) acceptLoop(ln net.Listener) {
 		if err != nil {
 			return
 		}
+		select {
+		case s.connSem <- struct{}{}:
+		default:
+			_ = conn.Close()
+			now := time.Now().Unix()
+			prev := s.lastLimitLog.Load()
+			if now-prev >= 5 && s.lastLimitLog.CompareAndSwap(prev, now) && s.onLog != nil {
+				s.onLog("warn", fmt.Sprintf("Proxy concurrent connection limit (%d) reached; dropping incoming connection", cap(s.connSem)))
+			}
+			continue
+		}
 		if !s.trackConn(conn) {
+			<-s.connSem
 			_ = conn.Close()
 			return
 		}
@@ -122,6 +182,7 @@ func (s *Server) acceptLoop(ln net.Listener) {
 		s.wg.Add(1)
 		go func(c net.Conn) {
 			defer s.wg.Done()
+			defer func() { <-s.connSem }()
 			defer s.untrackConn(c)
 			s.dispatch(c)
 		}(conn)
@@ -133,9 +194,9 @@ func (s *Server) dispatch(raw net.Conn) {
 
 	switch s.proto {
 	case config.ProtoSOCKS5:
-		handleSOCKS5(s.ctx, pc, s.dial, s.onLog)
+		handleSOCKS5(s.ctx, pc, s.dial, s.onLog, s.auth)
 	case config.ProtoSOCKS4:
-		handleSOCKS4(s.ctx, pc, s.dial, s.onLog)
+		handleSOCKS4(s.ctx, pc, s.dial, s.onLog, s.auth)
 	case config.ProtoHTTP:
 		if !s.httpLn.Enqueue(pc) {
 			_ = pc.Close()
@@ -150,9 +211,9 @@ func (s *Server) dispatch(raw net.Conn) {
 		}
 		switch first[0] {
 		case socks5Ver:
-			handleSOCKS5(s.ctx, pc, s.dial, s.onLog)
+			handleSOCKS5(s.ctx, pc, s.dial, s.onLog, s.auth)
 		case socks4Ver:
-			handleSOCKS4(s.ctx, pc, s.dial, s.onLog)
+			handleSOCKS4(s.ctx, pc, s.dial, s.onLog, s.auth)
 		default:
 			if !s.httpLn.Enqueue(pc) {
 				_ = pc.Close()

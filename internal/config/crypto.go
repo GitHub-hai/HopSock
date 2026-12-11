@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"sync"
 
@@ -45,17 +44,14 @@ func getOrDeriveMachineKey() ([]byte, error) {
 func deriveMachineKey() ([]byte, error) {
 	id, err := machineid.ProtectedID(machineAppID)
 	if err != nil || strings.TrimSpace(id) == "" {
-		if rawID, rawErr := machineid.ID(); rawErr == nil && strings.TrimSpace(rawID) != "" {
-			id = rawID
-		} else {
-			host, _ := os.Hostname()
-			home, _ := os.UserHomeDir()
-			fallback := strings.TrimSpace(host + "|" + home)
-			if fallback == "|" || fallback == "" {
-				return nil, fmt.Errorf("获取设备标识失败: %w", err)
+		rawID, rawErr := machineid.ID()
+		if rawErr != nil || strings.TrimSpace(rawID) == "" {
+			if err == nil {
+				err = rawErr
 			}
-			id = fallback
+			return nil, fmt.Errorf("获取设备唯一标识失败: %w", err)
 		}
+		id = rawID
 	}
 
 	key := pbkdf2.Key([]byte(id), []byte(credentialSalt), pbkdf2Rounds, aesKeySize, sha256.New)

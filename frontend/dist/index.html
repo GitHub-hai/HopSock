@@ -568,6 +568,51 @@
             <span x-text="copiedTip ? t('copiedBtn') : t('copyBtn')"></span>
           </button>
         </div>
+
+        <!-- 局域网暴露或已设置本地代理认证时显示紧凑认证栏 -->
+        <div
+          x-show="isLanExposed || activeTunnel.proxy_user || activeTunnel.proxy_pass"
+          class="flex items-center gap-1.5 pt-0.5"
+        >
+          <input
+            type="text"
+            x-model="activeTunnel.proxy_user"
+            @input="scheduleSave"
+            :disabled="isLocked"
+            :placeholder="t('proxyAuthUserPlaceholder')"
+            class="hop-input font-mono-code min-w-0 flex-1 rounded-lg px-2 py-1 text-[11px]"
+          />
+          <div class="relative min-w-0 flex-1">
+            <input
+              :type="isSecretVisible(activeTunnel.id + '-proxypw') ? 'text' : 'password'"
+              x-model="activeTunnel.proxy_pass"
+              @input="scheduleSave"
+              :disabled="isLocked"
+              :placeholder="t('proxyAuthPassPlaceholder')"
+              class="hop-input font-mono-code w-full rounded-lg px-2 py-1 pr-6 text-[11px]"
+            />
+            <button
+              type="button"
+              @click="toggleSecret(activeTunnel.id + '-proxypw')"
+              :title="t('toggleSecretTip')"
+              class="absolute right-1 top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            >
+              <svg x-show="!isSecretVisible(activeTunnel.id + '-proxypw')" class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+              <svg x-show="isSecretVisible(activeTunnel.id + '-proxypw')" class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"></path>
+                <line x1="1" y1="1" x2="23" y2="23"></line>
+              </svg>
+            </button>
+          </div>
+          <span
+            x-show="isLanExposed && !activeTunnel.proxy_user && !activeTunnel.proxy_pass"
+            class="shrink-0 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-medium text-amber-700 ring-1 ring-amber-400/40 dark:text-amber-300"
+            x-text="t('lanNoAuthWarn')"
+          ></span>
+        </div>
       </div>
 
       <!-- 超大主控按钮（控制当前选中标签） -->

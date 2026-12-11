@@ -89,6 +89,8 @@ type TunnelConfig struct {
 	ListenAddr string       `json:"listenAddr"`
 	ListenPort int          `json:"listenPort"`
 	Protocol   ProtocolType `json:"protocol"`
+	ProxyUser  string       `json:"proxy_user,omitempty"`
+	ProxyPass  string       `json:"proxy_pass,omitempty"`
 	Hops       []HopConfig  `json:"hops"`
 }
 
@@ -252,6 +254,7 @@ func (t *TunnelConfig) Normalize(fallbackIdx int) {
 	default:
 		t.Protocol = ProtoMixed
 	}
+	t.ProxyUser = strings.TrimSpace(t.ProxyUser)
 
 	if len(t.Hops) == 0 {
 		t.Hops = []HopConfig{
@@ -641,6 +644,21 @@ func decryptConfigSecrets(cfg *AppConfig) (hasPlaintext bool, warnings []LoadWar
 		if tunLabel == "" {
 			tunLabel = fmt.Sprintf("port %d", tun.ListenPort)
 		}
+		if tun.ProxyPass != "" {
+			plain, wasEnc, err := DecryptSecret(tun.ProxyPass)
+			if err != nil {
+				tun.ProxyPass = ""
+				warnings = append(warnings, LoadWarning{
+					TunnelID: tun.ID,
+					Message:  fmt.Sprintf("Tunnel [%s] proxy password decryption failed (possibly from another machine); cleared", tunLabel),
+				})
+			} else {
+				tun.ProxyPass = plain
+				if !wasEnc {
+					hasPlaintext = true
+				}
+			}
+		}
 		for hi := range tun.Hops {
 			hop := &tun.Hops[hi]
 			if hop.Password != "" {
@@ -715,6 +733,13 @@ func decryptConfigSecrets(cfg *AppConfig) (hasPlaintext bool, warnings []LoadWar
 
 func encryptConfigSecrets(cfg *AppConfig) error {
 	for ti := range cfg.Tunnels {
+		if cfg.Tunnels[ti].ProxyPass != "" {
+			enc, err := EncryptSecret(cfg.Tunnels[ti].ProxyPass)
+			if err != nil {
+				return err
+			}
+			cfg.Tunnels[ti].ProxyPass = enc
+		}
 		for hi := range cfg.Tunnels[ti].Hops {
 			hop := &cfg.Tunnels[ti].Hops[hi]
 			if hop.Password != "" {
@@ -824,13 +849,33 @@ func SaveToFile(path string, cfg AppConfig) error {
 		return fmt.Errorf("创建配置目录失败: %w", err)
 	}
 
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(dir, "hopsock-*.tmp")
+	if err != nil {
+		return fmt.Errorf("创建临时配置文件失败: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	_ = tmpFile.Chmod(0o600)
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
 		return fmt.Errorf("写入临时配置文件失败: %w", err)
 	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("刷新临时配置文件失败: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("关闭临时配置文件失败: %w", err)
+	}
 	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
 		return fmt.Errorf("替换配置文件失败: %w", err)
 	}
+	cleanupTmp = false
 	return nil
 }

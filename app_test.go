@@ -333,6 +333,9 @@ func TestBeforeCloseActionHandling(t *testing.T) {
 }
 
 func TestHopConnectivityBinding(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
 	h1, p1 := startAppTestSSH(t, "u1", "pw1")
 	app := NewApp()
 

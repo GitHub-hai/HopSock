@@ -40,7 +40,7 @@ type TunnelExportFile struct {
 	Tunnel  ExportedTunnel `json:"tunnel"`
 }
 
-// BuildExportPayload 将单条隧道严格脱敏（清空 password/passphrase，剥离 id 与 saved_host_id）并序列化为 JSON。
+// BuildExportPayload 将单条隧道严格脱敏（清空 password/passphrase/key_path，剥离 id 与 saved_host_id）并序列化为 JSON。
 func BuildExportPayload(t TunnelConfig) ([]byte, error) {
 	t.Normalize(1)
 
@@ -52,7 +52,7 @@ func BuildExportPayload(t TunnelConfig) ([]byte, error) {
 			Username:   h.Username,
 			AuthType:   h.AuthType,
 			Password:   "",
-			KeyPath:    h.KeyPath,
+			KeyPath:    "", // 不泄露导出者的本机私钥路径与用户名
 			Passphrase: "",
 		})
 	}
@@ -111,7 +111,7 @@ func ParseImportPayload(data []byte) (TunnelConfig, bool, error) {
 			Username:    strings.TrimSpace(eh.Username),
 			AuthType:    authType,
 			Password:    "", // 二次兜底强制清空
-			KeyPath:     strings.TrimSpace(eh.KeyPath),
+			KeyPath:     "", // 二次兜底强制清空（防止导入外部不可信文件路径）
 			Passphrase:  "", // 二次兜底强制清空
 		})
 	}
