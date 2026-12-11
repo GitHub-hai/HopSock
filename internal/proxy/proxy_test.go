@@ -430,3 +430,100 @@ func TestProxyMaxConnsLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPAndConnectMaxConnsLimitAndCloseTracking(t *testing.T) {
+	echoAddr := startLocalEcho(t)
+	directDial := (&net.Dialer{Timeout: 2 * time.Second}).DialContext
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	srv, err := StartWithOptions([]net.Listener{ln}, config.ProtoMixed, directDial, nil, ServerOptions{
+		Auth:     ProxyAuth{Username: "alice", Password: "s3cret"},
+		MaxConns: 2,
+	})
+	if err != nil {
+		_ = ln.Close()
+		t.Fatalf("StartWithOptions failed: %v", err)
+	}
+	defer srv.Close()
+
+	// 1. 占用 2 个未认证 HTTP keep-alive 连接（收到 407 后不断开 TCP）
+	openHTTP407 := func() net.Conn {
+		c, err := net.DialTimeout("tcp", srv.Addr(), 2*time.Second)
+		if err != nil {
+			t.Fatalf("dial http: %v", err)
+		}
+		_, _ = io.WriteString(c, "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n")
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		buf := make([]byte, 512)
+		n, rErr := c.Read(buf)
+		_ = c.SetReadDeadline(time.Time{})
+		if rErr != nil || !strings.Contains(string(buf[:n]), "407 Proxy Authentication Required") {
+			_ = c.Close()
+			t.Fatalf("expected 407 response, got %q err=%v", string(buf[:n]), rErr)
+		}
+		return c
+	}
+
+	c1 := openHTTP407()
+	defer c1.Close()
+	c2 := openHTTP407()
+	defer c2.Close()
+
+	// 2. 第 3 个连接即使发 HTTP 请求也必须被 MaxConns=2 拒绝关闭
+	c3, err := net.DialTimeout("tcp", srv.Addr(), 2*time.Second)
+	if err == nil {
+		defer c3.Close()
+		_ = c3.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		_, _ = io.WriteString(c3, "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n")
+		var buf [16]byte
+		_, rErr := c3.Read(buf[:])
+		if rErr == nil || strings.Contains(rErr.Error(), "i/o timeout") {
+			t.Fatalf("expected 3rd HTTP connection closed due to MaxConns=2, got %q err=%v", string(buf[:]), rErr)
+		}
+	}
+
+	// 3. 释放 c1 后，应允许建立一条已认证的 HTTP CONNECT 隧道
+	_ = c1.Close()
+	time.Sleep(40 * time.Millisecond)
+
+	tunConn, err := net.DialTimeout("tcp", srv.Addr(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial CONNECT: %v", err)
+	}
+	defer tunConn.Close()
+
+	// Base64("alice:s3cret") == "YWxpY2U6czNjcmV0"
+	_, _ = io.WriteString(tunConn, "CONNECT "+echoAddr+" HTTP/1.1\r\nHost: "+echoAddr+"\r\nProxy-Authorization: Basic YWxpY2U6czNjcmV0\r\n\r\n")
+	respBuf := make([]byte, 128)
+	_ = tunConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n, err := tunConn.Read(respBuf)
+	_ = tunConn.SetReadDeadline(time.Time{})
+	if err != nil || !strings.Contains(string(respBuf[:n]), "200 Connection Established") {
+		t.Fatalf("expected 200 Connection Established, got %q err=%v", string(respBuf[:n]), err)
+	}
+	_, _ = tunConn.Write([]byte("hi"))
+	echoBuf := make([]byte, 2)
+	if _, err := io.ReadFull(tunConn, echoBuf); err != nil || string(echoBuf) != "hi" {
+		t.Fatalf("CONNECT echo mismatch: %q err=%v", echoBuf, err)
+	}
+
+	// 4. 在 hijacked CONNECT 隧道仍活跃时调用 srv.Close()，应立即返回且主动断开客户端连接
+	closedDone := make(chan struct{})
+	go func() {
+		srv.Close()
+		close(closedDone)
+	}()
+	select {
+	case <-closedDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("srv.Close() hung while hijacked CONNECT tunnel was open")
+	}
+
+	_ = tunConn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	var tail [1]byte
+	if _, rErr := tunConn.Read(tail[:]); rErr == nil {
+		t.Fatal("expected hijacked CONNECT connection to close after srv.Close()")
+	}
+}

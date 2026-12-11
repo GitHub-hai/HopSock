@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -552,6 +553,31 @@ func (a *App) ExportTunnel(tunnelID string) error {
 	return nil
 }
 
+func readFileWithLimit(path string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open import file: %w", err)
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat import file: %w", err)
+	}
+	if info.IsDir() {
+		return nil, errors.New("import path must be a file")
+	}
+
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read import file: %w", err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("import file exceeds %dMB limit", maxBytes>>20)
+	}
+	return data, nil
+}
+
 // ImportTunnel 从本地 JSON 文件导入单条隧道配置（二次强制清空密码），追加并激活后自动持久化。
 func (a *App) ImportTunnel() (*config.TunnelConfig, error) {
 	if a.ctx == nil {
@@ -575,17 +601,9 @@ func (a *App) ImportTunnel() (*config.TunnelConfig, error) {
 		return nil, nil
 	}
 
-	info, err := os.Stat(openPath)
+	data, err := readFileWithLimit(openPath, 1<<20)
 	if err != nil {
-		return nil, fmt.Errorf("failed to stat file: %w", err)
-	}
-	if info.Size() > 1<<20 {
-		return nil, errors.New("import file exceeds 1MB limit")
-	}
-
-	data, err := os.ReadFile(openPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read import file: %w", err)
+		return nil, err
 	}
 
 	imported, _, err := config.ParseImportPayload(data)
@@ -706,17 +724,9 @@ func (a *App) PrepareImportAll() (*ImportAllPreview, error) {
 		return nil, nil
 	}
 
-	info, err := os.Stat(openPath)
+	data, err := readFileWithLimit(openPath, 10<<20)
 	if err != nil {
-		return nil, fmt.Errorf("failed to stat file: %w", err)
-	}
-	if info.Size() > 10<<20 {
-		return nil, errors.New("import file exceeds 10MB limit")
-	}
-
-	data, err := os.ReadFile(openPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read import file: %w", err)
+		return nil, err
 	}
 
 	return a.prepareImportAllBytes(filepath.Base(openPath), data)

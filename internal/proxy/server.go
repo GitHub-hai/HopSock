@@ -179,13 +179,30 @@ func (s *Server) acceptLoop(ln net.Listener) {
 			return
 		}
 
-		s.wg.Add(1)
-		go func(c net.Conn) {
+		tc := &trackedConn{Conn: conn}
+		tc.onClose = func() {
+			s.untrackConn(tc)
+			<-s.connSem
+			s.wg.Done()
+		}
+
+		// Replace map key from raw conn to tc before starting dispatch
+		s.mu.Lock()
+		delete(s.conns, conn)
+		if s.closed {
+			s.mu.Unlock()
+			<-s.connSem
+			_ = conn.Close()
+			return
+		}
+		s.conns[tc] = struct{}{}
+		s.mu.Unlock()
+
+		s.wg.Add(2)
+		go func(c *trackedConn) {
 			defer s.wg.Done()
-			defer func() { <-s.connSem }()
-			defer s.untrackConn(c)
 			s.dispatch(c)
-		}(conn)
+		}(tc)
 	}
 }
 
@@ -238,6 +255,29 @@ func (s *Server) untrackConn(c net.Conn) {
 	s.mu.Unlock()
 }
 
+type trackedConn struct {
+	net.Conn
+	closeOnce sync.Once
+	onClose   func()
+}
+
+func (tc *trackedConn) Close() error {
+	err := tc.Conn.Close()
+	tc.closeOnce.Do(func() {
+		if tc.onClose != nil {
+			tc.onClose()
+		}
+	})
+	return err
+}
+
+func (tc *trackedConn) CloseWrite() error {
+	if cw, ok := tc.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
+
 // Close 幂等关闭所有本地监听端口、HTTP 服务与所有活跃代理连接。
 func (s *Server) Close() {
 	if s == nil {
@@ -251,10 +291,15 @@ func (s *Server) Close() {
 
 		s.mu.Lock()
 		s.closed = true
+		active := make([]net.Conn, 0, len(s.conns))
 		for c := range s.conns {
-			_ = c.Close()
+			active = append(active, c)
 		}
 		s.mu.Unlock()
+
+		for _, c := range active {
+			_ = c.Close()
+		}
 	})
 	s.wg.Wait()
 }

@@ -66,22 +66,19 @@ func cleanupOldUpdateFiles() {
 	if err != nil {
 		return
 	}
-	cleanupOldUpdateFilesInDir(filepath.Dir(exePath))
+	cleanupOldUpdateFileForExe(exePath)
 }
 
-func cleanupOldUpdateFilesInDir(dir string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+func cleanupOldUpdateFileForExe(exePath string) {
+	if strings.TrimSpace(exePath) == "" {
 		return
 	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		if strings.HasSuffix(strings.ToLower(entry.Name()), ".old") {
-			_ = os.Remove(filepath.Join(dir, entry.Name()))
-		}
+	oldPath := exePath + ".old"
+	info, err := os.Lstat(oldPath)
+	if err != nil || info.IsDir() {
+		return
 	}
+	_ = os.Remove(oldPath)
 }
 
 func parseGitHubRepo(repoURL string) (owner, repo string, err error) {

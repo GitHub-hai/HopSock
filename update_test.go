@@ -185,11 +185,11 @@ func TestVerifyFileSHA256AndParseSums(t *testing.T) {
 	}
 }
 
-func TestCleanupOldUpdateFilesInDir(t *testing.T) {
+func TestCleanupOldUpdateFileForExe(t *testing.T) {
 	dir := t.TempDir()
-	oldFile := filepath.Join(dir, "hopsock.exe.old")
 	keepFile := filepath.Join(dir, "hopsock.exe")
-	oldDir := filepath.Join(dir, "backup.old")
+	oldFile := keepFile + ".old"
+	unrelatedOld := filepath.Join(dir, "unrelated.txt.old")
 
 	if err := os.WriteFile(oldFile, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
@@ -197,11 +197,11 @@ func TestCleanupOldUpdateFilesInDir(t *testing.T) {
 	if err := os.WriteFile(keepFile, []byte("cur"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(oldDir, 0o700); err != nil {
+	if err := os.WriteFile(unrelatedOld, []byte("user-backup"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	cleanupOldUpdateFilesInDir(dir)
+	cleanupOldUpdateFileForExe(keepFile)
 
 	if _, err := os.Stat(oldFile); !os.IsNotExist(err) {
 		t.Fatalf("expected %s to be removed", oldFile)
@@ -209,6 +209,17 @@ func TestCleanupOldUpdateFilesInDir(t *testing.T) {
 	if _, err := os.Stat(keepFile); err != nil {
 		t.Fatalf("expected %s to remain: %v", keepFile, err)
 	}
+	if _, err := os.Stat(unrelatedOld); err != nil {
+		t.Fatalf("expected unrelated %s to remain: %v", unrelatedOld, err)
+	}
+
+	// 同名目录 <exe>.old 也不得被删除
+	dirExe := filepath.Join(dir, "other.exe")
+	oldDir := dirExe + ".old"
+	if err := os.Mkdir(oldDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cleanupOldUpdateFileForExe(dirExe)
 	if _, err := os.Stat(oldDir); err != nil {
 		t.Fatalf("expected directory %s to remain: %v", oldDir, err)
 	}

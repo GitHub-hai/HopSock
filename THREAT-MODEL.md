@@ -64,7 +64,7 @@ Test files (`*_test.go`), local config (`~/.hopsock/`), and `build/bin/` do not 
 - input: `~/.hopsock/hopsock.json`, legacy configs, imported `.json` tunnel files, `AppConfig` from frontend RPC.
 - invariants:
   - I7 Passwords, passphrases, and `proxy_pass` are AES-256-GCM encrypted (`enc:v1:`) on a deep clone before atomic temp-file write (`0700` dir / `0600` file) without weak hostname/home fallback. Enforced: `internal/config/config.go` `SaveToFile` and `internal/config/crypto.go` `deriveMachineKey` / `EncryptSecret`.
-  - I8 Export strips `password`, `passphrase`, `key_path`, `proxy_pass`, and internal IDs; import enforces clearing them again. Enforced: `internal/config/export.go` `BuildExportPayload` / `ParseImportPayload`.
+  - I8 Single-tunnel and global backup exports strip `password`, `passphrase`, `key_path`, and `proxy_pass` (single-tunnel also strips internal IDs); imports enforce clearing them again before persistence. Enforced: `internal/config/export.go` `BuildExportPayload` / `ParseImportPayload` / `BuildGlobalExportPayload` / `ParseGlobalImportPayload` / `MergeGlobalImport` / `OverwriteGlobalImport`.
 - sinks: `os.WriteFile`, `os.Rename`, `json.Unmarshal`.
 
 ### S4 Auto-Updater, Wails Desktop Bridge & Release Pipeline
