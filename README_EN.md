@@ -17,12 +17,6 @@ A lightweight desktop multi-hop SSH proxy tool built with **Go + Wails v2**, pur
   <img src="docs/assets/demo.gif" width="380" alt="HopSock Interactive Demo" />
 </div>
 
-<p align="center">
-  <img src="docs/assets/preview-dark.png" width="340" alt="HopSock Dark Theme Preview" />
-  &nbsp;&nbsp;
-  <img src="docs/assets/preview-light.png" width="340" alt="HopSock Light Theme Preview" />
-</p>
-
 ---
 
 ## Key Features

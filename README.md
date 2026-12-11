@@ -17,12 +17,6 @@
   <img src="docs/assets/demo.gif" width="380" alt="HopSock 交互演示" />
 </div>
 
-<p align="center">
-  <img src="docs/assets/preview-dark.png" width="340" alt="HopSock 深色主题界面" />
-  &nbsp;&nbsp;
-  <img src="docs/assets/preview-light.png" width="340" alt="HopSock 浅色主题界面" />
-</p>
-
 ---
 
 ## 核心特性
