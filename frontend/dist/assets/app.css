@@ -10,7 +10,13 @@
   --input-bg-focus: #ffffff;
   --input-border: rgba(203, 213, 225, 0.85);
   --input-text: #1e293b;
-  --input-placeholder: #94a3b8;
+  --input-placeholder: #64748b;
+  --selection-bg: rgba(99, 102, 241, 0.18);
+  --selection-text: #1e293b;
+  --caret-color: #4f46e5;
+  --modal-bg: rgba(255, 255, 255, 0.98);
+  --modal-border: rgba(203, 213, 225, 0.95);
+  --modal-shadow: 0 20px 44px -12px rgba(15, 23, 42, 0.18), 0 4px 12px -2px rgba(15, 23, 42, 0.08);
   --scroll-track: rgba(226, 232, 240, 0.5);
   --scroll-thumb: #94a3b8;
   --scroll-thumb-hover: #64748b;
@@ -28,7 +34,13 @@ html.dark {
   --input-bg-focus: rgba(9, 13, 22, 0.95);
   --input-border: rgba(148, 163, 184, 0.16);
   --input-text: #f8fafc;
-  --input-placeholder: #64748b;
+  --input-placeholder: #7c8ea6;
+  --selection-bg: rgba(99, 102, 241, 0.35);
+  --selection-text: #f8fafc;
+  --caret-color: #818cf8;
+  --modal-bg: rgba(15, 23, 42, 0.96);
+  --modal-border: rgba(255, 255, 255, 0.12);
+  --modal-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.68), 0 4px 16px -2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --scroll-track: rgba(15, 23, 42, 0.4);
   --scroll-thumb: #64748b;
   --scroll-thumb-hover: #94a3b8;
@@ -52,8 +64,18 @@ body {
   transition: background-color 200ms ease, color 200ms ease;
 }
 
+::selection {
+  background: var(--selection-bg);
+  color: var(--selection-text);
+}
+
 .font-mono-code {
   font-family: "JetBrains Mono", "Cascadia Code", "Consolas", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Wails 无边框窗口拖拽 */
@@ -67,6 +89,7 @@ body {
 
 /* 半透明毛玻璃卡片 */
 .glass-card {
+  padding: 0.75rem;
   background: var(--glass-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -79,12 +102,33 @@ body {
   border-color: var(--glass-border-hover);
 }
 
+/* 模态弹窗表面（避免悬停边框闪烁与卡片内边距继承） */
+.modal-surface {
+  background: var(--modal-bg);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--modal-border);
+  box-shadow: var(--modal-shadow);
+}
+
 /* 统一输入框 */
 .hop-input {
   background: var(--input-bg);
   border: 1px solid var(--input-border);
   color: var(--input-text);
+  caret-color: var(--caret-color);
   transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+
+.hop-input[type="number"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.hop-input[type="number"]::-webkit-outer-spin-button,
+.hop-input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .hop-input::placeholder {
@@ -142,22 +186,7 @@ body {
   display: none;
 }
 
-/* 翠绿呼吸灯动画 */
-@keyframes emerald-breathe {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65), 0 0 10px rgba(16, 185, 129, 0.75);
-    transform: scale(1);
-  }
-  50% {
-    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0), 0 0 16px rgba(52, 211, 153, 0.95);
-    transform: scale(1.08);
-  }
-}
-
-.emerald-pulse {
-  animation: emerald-breathe 2s ease-in-out infinite;
-}
-
+/* 延迟测速中呼吸透明度 */
 @keyframes amber-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
@@ -172,8 +201,8 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .emerald-pulse,
   .amber-pulse,
+  .animate-pulse,
   .animate-spin {
     animation: none !important;
   }

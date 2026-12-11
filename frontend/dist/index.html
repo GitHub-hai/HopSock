@@ -25,14 +25,14 @@
     x-cloak
     class="relative flex h-screen w-screen flex-col overflow-hidden bg-slate-50 transition-colors duration-200 dark:bg-[#090d16]"
   >
-    <!-- 顶部状态氛围微光 -->
+    <!-- 顶部克制状态氛围渐变 -->
     <div
-      class="pointer-events-none absolute -top-24 left-1/2 h-52 w-80 -translate-x-1/2 rounded-full blur-3xl transition-colors duration-500"
+      class="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b to-transparent transition-colors duration-500"
       :class="{
-        'bg-emerald-400/20 dark:bg-emerald-500/20': isConnected,
-        'bg-amber-400/20 dark:bg-amber-500/18': isConnecting,
-        'bg-rose-400/20 dark:bg-rose-500/18': isError,
-        'bg-indigo-400/15 dark:bg-indigo-500/18': !isConnected && !isConnecting && !isError
+        'from-emerald-500/[0.08] dark:from-emerald-500/[0.11]': isConnected,
+        'from-amber-500/[0.08] dark:from-amber-500/[0.11]': isConnecting,
+        'from-rose-500/[0.08] dark:from-rose-500/[0.11]': isError,
+        'from-indigo-500/[0.06] dark:from-indigo-500/[0.08]': !isConnected && !isConnecting && !isError
       }"
     ></div>
 
@@ -221,7 +221,7 @@
                   </svg>
                   <span x-text="t('manageSavedHostsBtn')"></span>
                 </span>
-                <span class="font-mono-code rounded bg-slate-200/90 px-1.5 py-0.2 text-[10px] text-slate-600 dark:bg-white/10 dark:text-slate-300" x-text="(config.saved_hosts || []).length"></span>
+                <span class="font-mono-code tabular-nums rounded bg-slate-200/90 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-white/10 dark:text-slate-300" x-text="(config.saved_hosts || []).length"></span>
               </button>
             </div>
           </div>
@@ -353,7 +353,7 @@
       >
         <div class="flex items-center justify-between border-b border-slate-200/80 px-3 py-1.5 text-[11px] dark:border-white/[0.08]">
           <span class="font-medium text-slate-700 dark:text-slate-300" x-text="t('allTunnelsCount', { count: config.tunnels.length })"></span>
-          <span class="text-[10px]" :class="runningCount > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'" x-text="runningCount > 0 ? t('runningCountBadge', { count: runningCount }) : t('allIdle')"></span>
+          <span class="text-[10px] tabular-nums" :class="runningCount > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'" x-text="runningCount > 0 ? t('runningCountBadge', { count: runningCount }) : t('allIdle')"></span>
         </div>
 
         <div x-ref="tunnelMenuList" class="custom-scroll max-h-56 overflow-y-auto p-1 space-y-0.5">
@@ -364,7 +364,8 @@
               role="button"
               tabindex="0"
               @keydown.enter.prevent="selectTunnelFromMenu(tun.id)"
-              class="relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-all select-none"
+              @keydown.space.prevent="selectTunnelFromMenu(tun.id)"
+              class="relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-all select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               :class="{
                 'opacity-50 scale-[0.98] bg-slate-100 dark:bg-white/[0.05]': dragIndex === idx,
                 'bg-indigo-50 text-indigo-800 ring-1 ring-indigo-300 dark:bg-indigo-500/20 dark:text-white dark:ring-indigo-400/35': dragIndex !== idx && tun.id === activeTunnel.id,
@@ -374,7 +375,7 @@
               <!-- 上方插入指示线 -->
               <div
                 x-show="isDropTarget(idx, 'before')"
-                class="pointer-events-none absolute -top-0.5 left-1.5 right-1.5 h-0.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.85)] dark:bg-emerald-400"
+                class="pointer-events-none absolute -top-0.5 left-1.5 right-1.5 h-0.5 rounded-full bg-emerald-500 dark:bg-emerald-400"
               ></div>
 
               <div class="flex min-w-0 items-center gap-1.5">
@@ -420,7 +421,7 @@
               <!-- 下方插入指示线 -->
               <div
                 x-show="isDropTarget(idx, 'after')"
-                class="pointer-events-none absolute -bottom-0.5 left-1.5 right-1.5 h-0.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.85)] dark:bg-emerald-400"
+                class="pointer-events-none absolute -bottom-0.5 left-1.5 right-1.5 h-0.5 rounded-full bg-emerald-500 dark:bg-emerald-400"
               ></div>
             </div>
           </template>
@@ -430,24 +431,24 @@
     </nav>
 
     <!-- 顶部控制区：当前隧道配置 + 超大主控按钮 -->
-    <section class="relative z-10 mx-auto w-full max-w-[960px] shrink-0 space-y-2 px-3 pt-2.5 pb-2">
-      <div class="glass-card rounded-xl p-2.5 space-y-2">
+    <section class="relative z-10 mx-auto w-full max-w-[960px] shrink-0 space-y-2.5 px-3 pt-2.5 pb-2">
+      <div class="glass-card rounded-xl p-3 space-y-2.5">
         <!-- 备注名 + 复制 / 导出 / 导入 / 删除 -->
-        <div class="flex items-center gap-1">
+        <div class="flex items-center gap-1.5">
           <input
             type="text"
             x-model="activeTunnel.name"
             @input="scheduleSave"
             :disabled="isLocked"
             :placeholder="t('remarkPlaceholder')"
-            class="hop-input min-w-0 flex-1 rounded-lg px-2.5 py-1 text-xs"
+            class="hop-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs"
           />
           <button
             type="button"
             @click="duplicateActiveTunnel"
             :title="t('duplicateTunnelTip')"
             :aria-label="t('duplicateTunnelTip')"
-            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-100 text-slate-600 ring-1 ring-slate-200/90 transition-colors hover:bg-slate-200/80 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-slate-700 dark:hover:text-white dark:focus-visible:ring-indigo-400"
+            class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-100 text-slate-600 ring-1 ring-slate-200/90 transition-colors hover:bg-slate-200/80 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-slate-700 dark:hover:text-white dark:focus-visible:ring-indigo-400"
           >
             <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
@@ -459,7 +460,7 @@
             @click="exportActiveTunnel"
             :title="t('exportTunnelTip')"
             :aria-label="t('exportTunnelTip')"
-            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-100 text-slate-600 ring-1 ring-slate-200/90 transition-colors hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200 dark:focus-visible:ring-indigo-400"
+            class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-100 text-slate-600 ring-1 ring-slate-200/90 transition-colors hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200 dark:focus-visible:ring-indigo-400"
           >
             <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"></path>
@@ -472,7 +473,7 @@
             @click="importTunnelConfig"
             :title="t('importTunnelTip')"
             :aria-label="t('importTunnelTip')"
-            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-100 text-slate-600 ring-1 ring-slate-200/90 transition-colors hover:bg-emerald-50 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300 dark:focus-visible:ring-emerald-400"
+            class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-100 text-slate-600 ring-1 ring-slate-200/90 transition-colors hover:bg-emerald-50 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300 dark:focus-visible:ring-emerald-400"
           >
             <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"></path>
@@ -486,7 +487,7 @@
             :disabled="isLocked || config.tunnels.length <= 1"
             :title="isLocked ? t('deleteLockedTip') : (config.tunnels.length <= 1 ? t('deleteMinTip') : t('deleteTabTip'))"
             :aria-label="t('deleteTabTip')"
-            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-100 text-slate-500 ring-1 ring-slate-200/90 transition-colors hover:bg-rose-500/15 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:bg-slate-800/90 dark:text-slate-400 dark:ring-white/10 dark:hover:bg-rose-500/20 dark:hover:text-rose-300 dark:focus-visible:ring-rose-400"
+            class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-100 text-slate-500 ring-1 ring-slate-200/90 transition-colors hover:bg-rose-500/15 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:bg-slate-800/90 dark:text-slate-400 dark:ring-white/10 dark:hover:bg-rose-500/20 dark:hover:text-rose-300 dark:focus-visible:ring-rose-400"
           >
             <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3 6h18"></path>
@@ -496,30 +497,30 @@
           </button>
         </div>
 
-        <!-- 监听地址开关 + 监听端口 -->
-        <div class="flex items-center gap-2">
-          <div class="flex flex-1 min-w-0 items-center justify-between rounded-lg border border-slate-200/90 bg-slate-100/80 px-2.5 py-1 dark:border-white/[0.06] dark:bg-[#090d16]/75">
-            <div class="min-w-0">
-              <div class="text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400" x-text="t('listenAddr')"></div>
-              <div class="font-mono-code text-xs font-medium text-slate-800 truncate dark:text-slate-100" x-text="activeTunnel.listenAddr"></div>
+        <!-- 监听地址开关 + 监听端口 + 协议类型（窄屏两行，宽屏单行基线对齐） -->
+        <div class="grid grid-cols-12 gap-2 items-end">
+          <div class="col-span-8 min-[720px]:col-span-5">
+            <div class="mb-1 pl-0.5 text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400" x-text="t('listenAddr')"></div>
+            <div class="flex h-8 min-w-0 items-center justify-between gap-1.5 rounded-lg border border-slate-200/90 bg-slate-100/80 pl-2.5 pr-1 dark:border-white/[0.06] dark:bg-[#090d16]/75">
+              <span class="font-mono-code truncate text-xs font-medium text-slate-800 dark:text-slate-100" x-text="activeTunnel.listenAddr"></span>
+              <button
+                type="button"
+                @click="toggleListenAddr"
+                :disabled="isLocked"
+                :title="isLanExposed ? t('lanExposedTip') : t('localOnlyTip')"
+                class="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+                :class="isLanExposed
+                  ? 'bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/35 dark:text-emerald-300'
+                  : 'bg-white text-slate-700 ring-1 ring-slate-300/80 hover:bg-slate-50 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-slate-700/80'"
+              >
+                <span class="h-1.5 w-1.5 rounded-full" :class="isLanExposed ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-slate-400'"></span>
+                <span x-text="isLanExposed ? '0.0.0.0' : t('localOnly')"></span>
+              </button>
             </div>
-            <button
-              type="button"
-              @click="toggleListenAddr"
-              :disabled="isLocked"
-              :title="isLanExposed ? t('lanExposedTip') : t('localOnlyTip')"
-              class="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-              :class="isLanExposed
-                ? 'bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/35 dark:text-emerald-300'
-                : 'bg-white text-slate-700 ring-1 ring-slate-300/80 hover:bg-slate-50 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-slate-700/80'"
-            >
-              <span class="h-1.5 w-1.5 rounded-full" :class="isLanExposed ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-slate-400'"></span>
-              <span x-text="isLanExposed ? '0.0.0.0' : t('localOnly')"></span>
-            </button>
           </div>
 
-          <div class="w-24 shrink-0">
-            <label class="block text-[10px] font-medium uppercase tracking-wider text-slate-500 mb-0.5 pl-0.5 dark:text-slate-400" x-text="t('portLabel')"></label>
+          <div class="col-span-4 min-[720px]:col-span-2">
+            <label class="mb-1 block pl-0.5 text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400" x-text="t('portLabel')"></label>
             <input
               type="number"
               min="1"
@@ -528,45 +529,51 @@
               @input="scheduleSave"
               :disabled="isLocked"
               placeholder="10808"
-              class="hop-input font-mono-code w-full rounded-lg px-2.5 py-1 text-xs font-medium text-center"
+              class="hop-input font-mono-code h-8 w-full rounded-lg px-2.5 text-center text-xs font-medium"
             />
           </div>
-        </div>
 
-        <!-- 协议类型选择 -->
-        <div class="flex items-center gap-2">
-          <label class="shrink-0 text-[11px] font-medium text-slate-500 pl-0.5 dark:text-slate-400" x-text="t('proxyProtocol')"></label>
-          <div class="relative flex-1">
-            <select
-              x-model="activeTunnel.protocol"
-              @change="scheduleSave"
-              :disabled="isLocked"
-              class="hop-input w-full cursor-pointer appearance-none rounded-lg px-2.5 py-1 pr-7 text-xs font-medium disabled:cursor-not-allowed"
-            >
-              <option value="mixed" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100" x-text="t('protoMixed')"></option>
-              <option value="socks5" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">SOCKS5</option>
-              <option value="http" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">HTTP</option>
-              <option value="socks4" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">SOCKS4</option>
-            </select>
-            <svg class="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 dark:text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M6 9l6 6 6-6"></path>
-            </svg>
+          <div class="col-span-12 min-[720px]:col-span-5">
+            <div class="flex items-center gap-2">
+              <label class="shrink-0 pl-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 min-[720px]:sr-only" x-text="t('proxyProtocol')"></label>
+              <div class="w-full">
+                <div class="mb-1 hidden pl-0.5 text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 min-[720px]:block" x-text="t('proxyProtocol')"></div>
+                <div class="flex items-center gap-1.5">
+                  <div class="relative flex-1 min-w-0">
+                    <select
+                      x-model="activeTunnel.protocol"
+                      @change="scheduleSave"
+                      :disabled="isLocked"
+                      class="hop-input h-8 w-full cursor-pointer appearance-none rounded-lg px-2.5 pr-7 text-xs font-medium disabled:cursor-not-allowed"
+                    >
+                      <option value="mixed" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100" x-text="t('protoMixed')"></option>
+                      <option value="socks5" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">SOCKS5</option>
+                      <option value="http" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">HTTP</option>
+                      <option value="socks4" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">SOCKS4</option>
+                    </select>
+                    <svg class="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 dark:text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M6 9l6 6 6-6"></path>
+                    </svg>
+                  </div>
+
+                  <!-- 已连接时的端点快速复制标签 -->
+                  <button
+                    x-show="isConnected && activeStatus.listenAddr"
+                    type="button"
+                    @click="copyEndpoint"
+                    :title="t('copyEndpointTip')"
+                    class="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-500/35 transition-colors hover:bg-emerald-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:text-emerald-300 dark:ring-emerald-500/30 dark:focus-visible:ring-emerald-400"
+                  >
+                    <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                      <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path>
+                    </svg>
+                    <span x-text="copiedTip ? t('copiedBtn') : t('copyBtn')"></span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
-
-          <!-- 已连接时的端点快速复制标签 -->
-          <button
-            x-show="isConnected && activeStatus.listenAddr"
-            type="button"
-            @click="copyEndpoint"
-            :title="t('copyEndpointTip')"
-            class="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-500/35 transition-colors hover:bg-emerald-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:text-emerald-300 dark:ring-emerald-500/30 dark:focus-visible:ring-emerald-400"
-          >
-            <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-              <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path>
-            </svg>
-            <span x-text="copiedTip ? t('copiedBtn') : t('copyBtn')"></span>
-          </button>
         </div>
 
         <!-- 局域网暴露或已设置本地代理认证时显示紧凑认证栏 -->
@@ -619,11 +626,11 @@
       <button
         type="button"
         @click="toggleTunnel"
-        class="group relative flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2.5 overflow-hidden rounded-xl px-4 py-2.5 text-[15px] font-bold tracking-wide text-white transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50 dark:focus-visible:ring-offset-[#090d16]"
+        class="group relative flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2.5 overflow-hidden rounded-xl px-4 py-2.5 text-[15px] font-bold tracking-wide text-white transition-all duration-200 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50 dark:focus-visible:ring-offset-[#090d16]"
         :class="{
-          'bg-rose-600 hover:bg-rose-500 shadow-sm dark:bg-gradient-to-r dark:from-emerald-600 dark:via-emerald-500 dark:to-teal-500 dark:shadow-[0_0_24px_-4px_rgba(16,185,129,0.55)] dark:hover:brightness-110 focus-visible:ring-rose-500 dark:focus-visible:ring-emerald-400': isConnected,
-          'bg-amber-500 hover:bg-amber-400 shadow-sm dark:bg-gradient-to-r dark:from-amber-600/90 dark:to-orange-500/90 dark:shadow-[0_0_20px_-4px_rgba(245,158,11,0.45)] dark:hover:brightness-110 focus-visible:ring-amber-400': isConnecting,
-          'bg-emerald-600 hover:bg-emerald-500 shadow-sm dark:bg-gradient-to-r dark:from-indigo-600 dark:via-indigo-500 dark:to-blue-600 dark:shadow-[0_0_24px_-4px_rgba(99,102,241,0.5)] dark:hover:brightness-110 focus-visible:ring-emerald-500 dark:focus-visible:ring-indigo-400': !isConnected && !isConnecting
+          'bg-rose-600 hover:bg-rose-500 shadow-md dark:bg-gradient-to-r dark:from-emerald-600 dark:via-emerald-500 dark:to-teal-500 dark:shadow-[0_4px_14px_-2px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.16)] dark:hover:brightness-110 focus-visible:ring-rose-500 dark:focus-visible:ring-emerald-400': isConnected,
+          'bg-amber-500 hover:bg-amber-400 shadow-md dark:bg-gradient-to-r dark:from-amber-600/90 dark:to-orange-500/90 dark:shadow-[0_4px_14px_-2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.14)] dark:hover:brightness-110 focus-visible:ring-amber-400': isConnecting,
+          'bg-emerald-600 hover:bg-emerald-500 shadow-md dark:bg-gradient-to-r dark:from-indigo-600 dark:via-indigo-500 dark:to-blue-600 dark:shadow-[0_4px_14px_-2px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.16)] dark:hover:brightness-110 focus-visible:ring-emerald-500 dark:focus-visible:ring-indigo-400': !isConnected && !isConnecting
         }"
       >
         <template x-if="isConnecting">
@@ -633,7 +640,7 @@
           </svg>
         </template>
         <template x-if="isConnected">
-          <span class="h-2.5 w-2.5 rounded-full bg-white/90 animate-pulse dark:emerald-pulse dark:bg-emerald-200"></span>
+          <span class="h-2.5 w-2.5 rounded-full bg-white/95 ring-2 ring-white/35 dark:bg-emerald-100 dark:ring-emerald-200/40"></span>
         </template>
         <template x-if="!isConnected && !isConnecting">
           <svg class="h-5 w-5 transition-transform duration-200 group-hover:scale-110" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -646,7 +653,7 @@
 
         <span
           x-show="isConnected"
-          class="ml-0.5 rounded-full bg-black/20 px-2 py-0.5 text-[11px] font-semibold text-white ring-1 ring-white/25 dark:bg-black/25 dark:text-emerald-50"
+          class="ml-0.5 tabular-nums rounded-full bg-black/20 px-2 py-0.5 text-[11px] font-semibold text-white ring-1 ring-white/25 dark:bg-black/25 dark:text-emerald-50"
           x-text="t('hopsRunning', { count: activeStatus.hopCount })"
         ></span>
       </button>
@@ -657,18 +664,32 @@
       <div class="mb-1.5 flex items-center justify-between px-0.5 text-[11px] text-slate-500 dark:text-slate-400">
         <div class="flex items-center gap-1.5 min-w-0">
           <span class="font-medium text-slate-700 shrink-0 dark:text-slate-300" x-text="t('sshHopChain')"></span>
-          <span class="rounded bg-indigo-50 px-1.5 py-0.5 font-mono-code text-[10px] font-medium text-indigo-600 ring-1 ring-indigo-200/80 dark:bg-slate-800/90 dark:text-indigo-300 dark:ring-0" x-text="t('hopLevel', { count: activeTunnel.hops.length })"></span>
+          <span class="tabular-nums rounded bg-indigo-50 px-1.5 py-0.5 font-mono-code text-[10px] font-medium text-indigo-600 ring-1 ring-indigo-200/80 dark:bg-slate-800/90 dark:text-indigo-300 dark:ring-0" x-text="t('hopLevel', { count: activeTunnel.hops.length })"></span>
         </div>
-        <span class="truncate text-[10px] text-slate-400 dark:text-slate-500" x-text="isLocked ? t('lockedTip') : t('autoSaveTip')"></span>
+        <span class="flex items-center gap-1 truncate text-[10px] text-slate-500 dark:text-slate-400">
+          <svg x-show="isLocked" class="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0110 0v4"></path>
+          </svg>
+          <span class="truncate" x-text="isLocked ? t('lockedTip') : t('autoSaveTip')"></span>
+        </span>
       </div>
 
-      <div x-ref="hopList" class="custom-scroll flex-1 min-h-0 space-y-2 overflow-y-auto pr-1 pb-2.5">
+      <div x-ref="hopList" class="custom-scroll flex-1 min-h-0 overflow-y-auto pr-1 pb-2.5">
         <template x-for="(hop, idx) in activeTunnel.hops" :key="hop.id">
-          <div class="glass-card rounded-xl px-2 py-2.5 space-y-2">
+          <div>
+            <!-- 跳板链视觉连接符 -->
+            <div x-show="idx > 0" class="flex flex-col items-center py-0.5 text-slate-400 dark:text-slate-600" aria-hidden="true">
+              <div class="h-2 w-px bg-slate-300/90 dark:bg-slate-700/80"></div>
+              <svg class="-mt-0.5 h-2.5 w-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 9l6 6 6-6"></path>
+              </svg>
+            </div>
+            <div class="glass-card rounded-xl p-3 space-y-2">
             <div class="flex items-center justify-between gap-1">
-              <div class="flex items-center gap-1 min-w-0">
+              <div class="flex items-center gap-1.5 min-w-0">
                 <span
-                  class="flex h-5 shrink-0 items-center justify-center rounded-md px-1 font-mono-code text-[10.5px] font-semibold"
+                  class="flex h-5 shrink-0 items-center justify-center rounded-md px-1.5 font-mono-code text-[10.5px] font-semibold"
                   :class="isConnected
                     ? 'bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/35 dark:bg-emerald-500/20 dark:text-emerald-300'
                     : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-500/20 dark:text-indigo-300 dark:ring-indigo-500/35'"
@@ -677,12 +698,12 @@
                 <div class="min-w-0 leading-tight">
                   <div
                     class="truncate text-[11px]"
-                    :class="getHopSavedAlias(hop) ? 'font-semibold text-slate-800 dark:text-slate-100' : 'font-mono-code text-slate-500 dark:text-slate-400'"
+                    :class="getHopSavedAlias(hop) ? 'font-semibold text-slate-800 dark:text-slate-100' : 'font-mono-code text-slate-600 dark:text-slate-300'"
                     x-text="getHopSavedAlias(hop) || formatHopEndpoint(hop) || t('hostNotSet')"
                   ></div>
                   <div
                     x-show="getHopSavedAlias(hop) && formatHopEndpoint(hop) && getHopSavedAlias(hop) !== formatHopEndpoint(hop)"
-                    class="font-mono-code truncate text-[9.5px] text-slate-400 dark:text-slate-500"
+                    class="font-mono-code truncate text-[9.5px] text-slate-500 dark:text-slate-400"
                     x-text="formatHopEndpoint(hop)"
                   ></div>
                 </div>
@@ -805,7 +826,12 @@
                   : 'border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:border-rose-400/30 dark:bg-rose-500/15 dark:text-rose-300'"
               >
                 <div class="flex min-w-0 items-center gap-1.5">
-                  <span class="shrink-0 font-bold" x-text="getHopProbe(hop.id).status === 'success' ? '✓' : '✕'"></span>
+                  <svg x-show="getHopProbe(hop.id).status === 'success'" class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 6L9 17l-5-5"></path>
+                  </svg>
+                  <svg x-show="getHopProbe(hop.id).status !== 'success'" class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 6L6 18M6 6l12 12"></path>
+                  </svg>
                   <span
                     class="truncate font-mono-code"
                     x-text="getHopProbe(hop.id).status === 'success'
@@ -816,8 +842,14 @@
                 <button
                   type="button"
                   @click="clearHopProbe(hop.id)"
-                  class="shrink-0 cursor-pointer rounded px-1 text-[10px] opacity-70 hover:opacity-100"
-                >×</button>
+                  :title="t('bindCloseBtn')"
+                  :aria-label="t('bindCloseBtn')"
+                  class="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current"
+                >
+                  <svg class="h-2.5 w-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+                    <path d="M18 6L6 18M6 6l12 12"></path>
+                  </svg>
+                </button>
               </div>
             </template>
 
@@ -831,6 +863,7 @@
             >
               <input
                 type="text"
+                data-alias-input
                 x-model="aliasInput"
                 @keydown.enter.prevent="confirmSaveHost(false)"
                 @keydown.escape.prevent="aliasModalHopIndex = null"
@@ -840,26 +873,26 @@
               <button
                 type="button"
                 @click="confirmSaveHost(false)"
-                class="shrink-0 cursor-pointer rounded-md bg-indigo-600 px-2 py-1 text-[10px] font-medium text-white hover:bg-indigo-500"
+                class="shrink-0 cursor-pointer rounded-md bg-indigo-600 px-2 py-1 text-[10px] font-medium text-white hover:bg-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                 x-text="t('saveConfirmBtn')"
               ></button>
               <button
                 x-show="isHopLinked(hop)"
                 type="button"
                 @click="confirmSaveHost(true)"
-                class="shrink-0 cursor-pointer rounded-md bg-slate-200 px-1.5 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+                class="shrink-0 cursor-pointer rounded-md bg-slate-200 px-1.5 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
                 x-text="t('saveAsNewBtn')"
               ></button>
               <button
                 type="button"
                 @click="aliasModalHopIndex = null"
-                class="shrink-0 cursor-pointer rounded-md px-1.5 py-1 text-[10px] text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
+                class="shrink-0 cursor-pointer rounded-md px-1.5 py-1 text-[10px] text-slate-500 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-slate-400 dark:hover:text-white"
                 x-text="t('cancelBtn')"
               ></button>
             </div>
 
             <div class="grid grid-cols-12 gap-2">
-              <div class="col-span-8">
+              <div class="col-span-8 min-[720px]:col-span-9">
                 <input
                   type="text"
                   x-model="hop.host"
@@ -869,7 +902,7 @@
                   class="hop-input font-mono-code w-full rounded-lg px-2.5 py-1.5 text-xs"
                 />
               </div>
-              <div class="col-span-4">
+              <div class="col-span-4 min-[720px]:col-span-3">
                 <input
                   type="number"
                   min="1"
@@ -991,13 +1024,14 @@
               </div>
             </div>
           </div>
+          </div>
         </template>
 
         <button
           type="button"
           @click="addHop"
           :disabled="isLocked"
-          class="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-white/75 py-2 text-xs font-medium text-slate-600 transition-all hover:border-indigo-400 hover:bg-indigo-50/80 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700/80 dark:bg-slate-900/35 dark:text-slate-300 dark:hover:border-indigo-400/50 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-200 dark:focus-visible:ring-indigo-400"
+          class="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-white/75 py-2 text-xs font-medium text-slate-600 transition-all hover:border-indigo-400 hover:bg-indigo-50/80 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700/80 dark:bg-slate-900/35 dark:text-slate-300 dark:hover:border-indigo-400/50 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-200 dark:focus-visible:ring-indigo-400"
         >
           <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
             <path d="M12 5v14M5 12h14"></path>
@@ -1061,11 +1095,11 @@
         </div>
         <div x-ref="logBox" class="custom-scroll h-32 overflow-y-auto px-3 py-2 font-mono-code text-[11px] leading-relaxed space-y-1">
           <template x-if="!activeStatus.logs || activeStatus.logs.length === 0">
-            <div class="text-slate-400 dark:text-slate-500">[INFO] Ready. Configure hops and start a tunnel.</div>
+            <div class="text-slate-500 dark:text-slate-400">[INFO] Ready. Configure hops and start a tunnel.</div>
           </template>
           <template x-for="(item, i) in activeStatus.logs" :key="i">
             <div class="flex items-start gap-1.5 break-all">
-              <span class="shrink-0 text-slate-400 dark:text-slate-500" x-text="item.time"></span>
+              <span class="shrink-0 tabular-nums text-slate-500 dark:text-slate-400" x-text="item.time"></span>
               <span
                 class="whitespace-pre-wrap"
                 :class="{
@@ -1094,6 +1128,7 @@
             :class="getStatusDotClass(activeTunnel)"
           ></span>
           <span
+            aria-live="polite"
             class="truncate text-[11px]"
             :class="isError ? 'text-rose-600 font-medium dark:text-rose-300' : 'text-slate-600 dark:text-slate-300'"
             x-text="statusBarText"
@@ -1108,7 +1143,7 @@
             :disabled="pinging"
             :title="t('pingTip')"
             :aria-label="t('pingTip')"
-            class="font-mono-code flex cursor-pointer items-center gap-1 rounded bg-slate-200/75 px-1.5 py-0.5 text-[10px] font-semibold transition-all hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-500 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] dark:focus-visible:ring-indigo-400"
+            class="font-mono-code tabular-nums flex cursor-pointer items-center gap-1 rounded bg-slate-200/75 px-1.5 py-0.5 text-[10px] font-semibold transition-all hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-500 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] dark:focus-visible:ring-indigo-400"
             :class="[latencyBadgeClass, pinging ? 'amber-pulse' : '']"
           >
             <span class="h-1.5 w-1.5 rounded-full bg-current"></span>
@@ -1120,9 +1155,10 @@
             @click="toggleLogs"
             :title="t('toggleLogsTip')"
             :aria-label="t('toggleLogsTip')"
+            :aria-expanded="logsExpanded"
             class="flex cursor-pointer items-center gap-1.5 rounded py-1 pl-0.5 transition-colors hover:text-slate-900 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-500 dark:hover:text-slate-200 dark:focus-visible:ring-indigo-400"
           >
-            <span class="rounded bg-slate-200/75 px-1.5 py-0.5 font-mono-code text-slate-600 dark:bg-white/[0.06] dark:text-slate-400" x-text="(activeStatus.logs || []).length"></span>
+            <span class="tabular-nums rounded bg-slate-200/75 px-1.5 py-0.5 font-mono-code text-slate-600 dark:bg-white/[0.06] dark:text-slate-400" x-text="(activeStatus.logs || []).length"></span>
             <svg
               class="h-3.5 w-3.5 transition-transform duration-150"
               :class="logsExpanded ? 'rotate-180' : ''"
@@ -1164,15 +1200,19 @@
 
       <div class="custom-scroll max-h-48 overflow-y-auto p-1 space-y-0.5">
         <template x-if="(config.saved_hosts || []).length === 0">
-          <div class="px-2 py-3 text-center text-[11px] text-slate-400 dark:text-slate-500" x-text="t('noSavedHosts')"></div>
+          <div class="px-2 py-3 text-center text-[11px] text-slate-500 dark:text-slate-400" x-text="t('noSavedHosts')"></div>
         </template>
         <template x-if="(config.saved_hosts || []).length > 0 && filteredSavedHosts.length === 0">
-          <div class="px-2 py-3 text-center text-[11px] text-slate-400 dark:text-slate-500" x-text="t('noMatchedHosts')"></div>
+          <div class="px-2 py-3 text-center text-[11px] text-slate-500 dark:text-slate-400" x-text="t('noMatchedHosts')"></div>
         </template>
         <template x-for="sh in filteredSavedHosts" :key="sh.id">
           <div
             @click="applySavedHost(sh)"
-            class="group flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+            role="button"
+            tabindex="0"
+            @keydown.enter.prevent="applySavedHost(sh)"
+            @keydown.space.prevent="applySavedHost(sh)"
+            class="group flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:bg-white/[0.06]"
             :class="hostPickerHopIndex !== null && activeTunnel.hops[hostPickerHopIndex] && activeTunnel.hops[hostPickerHopIndex].saved_host_id === sh.id
               ? 'bg-indigo-50 ring-1 ring-indigo-300 dark:bg-indigo-500/20 dark:ring-indigo-400/35'
               : ''"
@@ -1180,9 +1220,9 @@
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-1">
                 <span class="truncate text-[11px] font-semibold text-slate-800 dark:text-slate-100" x-text="sh.alias || formatSavedHostEndpoint(sh)"></span>
-                <span class="shrink-0 rounded bg-slate-200/75 px-1 py-0.2 text-[9px] font-medium text-slate-600 dark:bg-white/[0.08] dark:text-slate-400" x-text="sh.auth_type === 'key' ? t('authKey') : t('authPassword')"></span>
+                <span class="shrink-0 rounded bg-slate-200/75 px-1 py-0.5 text-[9px] font-medium text-slate-600 dark:bg-white/[0.08] dark:text-slate-400" x-text="sh.auth_type === 'key' ? t('authKey') : t('authPassword')"></span>
               </div>
-              <div class="font-mono-code truncate text-[10px] text-slate-400 dark:text-slate-500" x-text="formatSavedHostEndpoint(sh)"></div>
+              <div class="font-mono-code truncate text-[10px] text-slate-500 dark:text-slate-400" x-text="formatSavedHostEndpoint(sh)"></div>
             </div>
             <button
               type="button"
@@ -1219,6 +1259,8 @@
     <!-- 新版本确认弹窗 -->
     <div
       x-show="updateModalOpen"
+      role="dialog"
+      aria-modal="true"
       x-transition:enter="transition ease-out duration-150"
       x-transition:enter-start="opacity-0"
       x-transition:enter-end="opacity-100"
@@ -1229,7 +1271,7 @@
       @click.self="if (!updateApplying) closeUpdateModal()"
       class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm dark:bg-black/70"
     >
-      <div class="glass-card w-full max-w-[348px] rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-2xl space-y-3 dark:border-white/15 dark:bg-slate-900/95">
+      <div class="modal-surface w-full max-w-[348px] rounded-2xl p-4 space-y-3">
         <!-- 标题与版本对比 -->
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
@@ -1242,9 +1284,12 @@
             </span>
             <h2 class="text-sm font-semibold text-slate-800 truncate dark:text-white" x-text="t('updateTitle')"></h2>
           </div>
-          <span class="font-mono-code shrink-0 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-500/30 dark:text-emerald-300">
+          <span class="font-mono-code inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-500/30 dark:text-emerald-300">
             <span x-text="updateInfo.current_version"></span>
-            <span class="mx-1 text-slate-400">→</span>
+            <svg class="h-3 w-3 text-slate-500 dark:text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14"></path>
+              <path d="M13 6l6 6-6 6"></path>
+            </svg>
             <span x-text="updateInfo.latest_version"></span>
           </span>
         </div>
@@ -1284,7 +1329,7 @@
             type="button"
             @click="startUpdate"
             :disabled="updateApplying"
-            class="relative flex flex-1 min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-all hover:bg-emerald-500 disabled:cursor-wait dark:bg-gradient-to-r dark:from-emerald-600 dark:to-teal-500 dark:shadow-[0_0_18px_-4px_rgba(16,185,129,0.55)] dark:hover:brightness-110"
+            class="relative flex flex-1 min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-all hover:bg-emerald-500 disabled:cursor-wait dark:bg-gradient-to-r dark:from-emerald-600 dark:to-teal-500 dark:hover:brightness-110"
           >
             <span
               x-show="updateApplying"
@@ -1292,7 +1337,7 @@
               :style="`width: ${Math.max(0, Math.min(100, updateProgress))}%`"
             ></span>
             <span
-              class="relative z-10 truncate"
+              class="relative z-10 truncate tabular-nums"
               x-text="updateApplying ? `${updateStageText || t('stage_downloading')} ${updateProgress}%` : t('updateNowBtn')"
             ></span>
           </button>
@@ -1303,6 +1348,8 @@
     <!-- 端口监听失败 / 部分网卡监听提示模态框 -->
     <div
       x-show="bindReportModal !== null"
+      role="dialog"
+      aria-modal="true"
       x-transition:enter="transition ease-out duration-150"
       x-transition:enter-start="opacity-0"
       x-transition:enter-end="opacity-100"
@@ -1314,7 +1361,7 @@
       class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-3 backdrop-blur-sm dark:bg-black/70"
     >
       <template x-if="bindReportModal">
-        <div class="glass-card flex max-h-[82vh] w-full max-w-[348px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-2xl dark:border-white/15 dark:bg-slate-900/95">
+        <div class="modal-surface flex max-h-[82vh] w-full max-w-[348px] flex-col overflow-hidden rounded-2xl">
           <!-- 顶部标题栏 -->
           <div class="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 px-3.5 py-2.5 dark:border-white/[0.08]">
             <div class="flex min-w-0 items-center gap-2">
@@ -1366,12 +1413,14 @@
             >
               <div class="mb-1.5 flex items-center justify-between">
                 <span class="text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300" x-text="t('bindSucceededSection')"></span>
-                <span class="font-mono-code rounded bg-emerald-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300" x-text="bindReportModal.succeeded.length"></span>
+                <span class="font-mono-code tabular-nums rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300" x-text="bindReportModal.succeeded.length"></span>
               </div>
               <div class="space-y-1">
                 <template x-for="addr in bindReportModal.succeeded" :key="addr">
                   <div class="flex items-center gap-1.5 text-[11px] text-emerald-800 select-text dark:text-emerald-200">
-                    <span class="shrink-0 font-bold text-emerald-600 dark:text-emerald-400">✓</span>
+                    <svg class="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M20 6L9 17l-5-5"></path>
+                    </svg>
                     <span class="font-mono-code truncate" x-text="addr"></span>
                   </div>
                 </template>
@@ -1385,12 +1434,14 @@
             >
               <div class="mb-1.5 flex items-center justify-between">
                 <span class="text-[10.5px] font-semibold text-rose-700 dark:text-rose-300" x-text="t('bindFailedSection')"></span>
-                <span class="font-mono-code rounded bg-rose-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-rose-700 dark:text-rose-300" x-text="bindReportModal.failed.length"></span>
+                <span class="font-mono-code tabular-nums rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300" x-text="bindReportModal.failed.length"></span>
               </div>
               <div class="space-y-1.5">
                 <template x-for="f in bindReportModal.failed" :key="f.addr">
                   <div class="flex items-start gap-1.5 text-[11px] select-text">
-                    <span class="mt-0.2 shrink-0 font-bold text-rose-600 dark:text-rose-400">✕</span>
+                    <svg class="mt-0.5 h-3 w-3 shrink-0 text-rose-600 dark:text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M18 6L6 18M6 6l12 12"></path>
+                    </svg>
                     <div class="min-w-0 flex-1 leading-snug">
                       <div class="font-mono-code truncate font-medium text-rose-800 dark:text-rose-200" x-text="f.addr"></div>
                       <div class="break-words text-[10.5px] text-rose-600/90 dark:text-rose-300/90" x-text="formatBindReason(f)"></div>
@@ -1424,6 +1475,8 @@
     <!-- 关闭确认模态框（首次未设置 close_action 时弹出） -->
     <div
       x-show="closeConfirmModalOpen"
+      role="dialog"
+      aria-modal="true"
       x-transition:enter="transition ease-out duration-150"
       x-transition:enter-start="opacity-0"
       x-transition:enter-end="opacity-100"
@@ -1434,7 +1487,7 @@
       @click.self="cancelCloseConfirmModal()"
       class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm dark:bg-black/70"
     >
-      <div class="glass-card w-full max-w-[336px] rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-2xl space-y-3 dark:border-white/15 dark:bg-slate-900/95">
+      <div class="modal-surface w-full max-w-[336px] rounded-2xl p-4 space-y-3">
         <div class="flex items-start justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
             <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-600 ring-1 ring-indigo-500/30 dark:bg-indigo-500/20 dark:text-indigo-300 dark:ring-indigo-400/30">
@@ -1487,13 +1540,15 @@
           </button>
         </div>
 
-        <div class="text-center text-[10px] text-slate-400 dark:text-slate-500" x-text="t('closeConfirmHint')"></div>
+        <div class="text-center text-[10px] text-slate-500 dark:text-slate-400" x-text="t('closeConfirmHint')"></div>
       </div>
     </div>
 
     <!-- SSH 跳板节点管理模态框 -->
     <div
       x-show="hostManagerOpen"
+      role="dialog"
+      aria-modal="true"
       x-transition:enter="transition ease-out duration-150"
       x-transition:enter-start="opacity-0"
       x-transition:enter-end="opacity-100"
@@ -1504,7 +1559,7 @@
       @click.self="closeHostManager()"
       class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-3 backdrop-blur-sm dark:bg-black/70"
     >
-      <div class="glass-card flex max-h-[85vh] w-full max-w-[352px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-2xl dark:border-white/15 dark:bg-slate-900/95">
+      <div class="modal-surface flex max-h-[85vh] w-full max-w-[352px] flex-col overflow-hidden rounded-2xl">
         <!-- 顶部标题栏 -->
         <div class="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 px-3.5 py-2.5 dark:border-white/[0.08]">
           <div class="flex items-center gap-1.5 min-w-0">
@@ -1571,18 +1626,18 @@
             <div class="custom-scroll flex-1 overflow-y-auto p-2.5 space-y-1.5">
               <template x-if="(config.saved_hosts || []).length === 0">
                 <div class="flex flex-col items-center justify-center gap-2.5 py-8 text-center">
-                  <div class="text-xs text-slate-400 dark:text-slate-500" x-text="t('hostManagerEmpty')"></div>
+                  <div class="text-xs text-slate-500 dark:text-slate-400" x-text="t('hostManagerEmpty')"></div>
                   <button
                     type="button"
                     @click="startNewManagedHost()"
-                    class="cursor-pointer rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100 dark:bg-indigo-500/20 dark:text-indigo-200 dark:ring-indigo-400/35"
+                    class="cursor-pointer rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-indigo-500/20 dark:text-indigo-200 dark:ring-indigo-400/35"
                     x-text="t('newHostBtn')"
                   ></button>
                 </div>
               </template>
 
               <template x-if="(config.saved_hosts || []).length > 0 && filteredManagerHosts.length === 0">
-                <div class="py-6 text-center text-xs text-slate-400 dark:text-slate-500" x-text="t('noMatchedHosts')"></div>
+                <div class="py-6 text-center text-xs text-slate-500 dark:text-slate-400" x-text="t('noMatchedHosts')"></div>
               </template>
 
               <template x-for="sh in filteredManagerHosts" :key="sh.id">
@@ -1590,14 +1645,14 @@
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-1.5">
                       <span class="truncate text-xs font-semibold text-slate-800 dark:text-slate-100" x-text="sh.alias || formatSavedHostEndpoint(sh)"></span>
-                      <span class="shrink-0 rounded bg-slate-200/80 px-1 py-0.2 text-[9px] font-medium text-slate-600 dark:bg-white/[0.08] dark:text-slate-400" x-text="sh.auth_type === 'key' ? t('authKey') : t('authPassword')"></span>
+                      <span class="shrink-0 rounded bg-slate-200/80 px-1 py-0.5 text-[9px] font-medium text-slate-600 dark:bg-white/[0.08] dark:text-slate-400" x-text="sh.auth_type === 'key' ? t('authKey') : t('authPassword')"></span>
                       <span
                         x-show="countSavedHostLinks(sh.id) > 0"
-                        class="shrink-0 rounded bg-indigo-50 px-1 py-0.2 text-[9px] font-medium text-indigo-600 ring-1 ring-indigo-200/80 dark:bg-indigo-500/20 dark:text-indigo-300 dark:ring-indigo-400/30"
+                        class="shrink-0 tabular-nums rounded bg-indigo-50 px-1 py-0.5 text-[9px] font-medium text-indigo-600 ring-1 ring-indigo-200/80 dark:bg-indigo-500/20 dark:text-indigo-300 dark:ring-indigo-400/30"
                         x-text="t('linkedCountBadge', { count: countSavedHostLinks(sh.id) })"
                       ></span>
                     </div>
-                    <div class="font-mono-code mt-0.5 truncate text-[10px] text-slate-400 dark:text-slate-500" x-text="formatSavedHostEndpoint(sh)"></div>
+                    <div class="font-mono-code mt-0.5 truncate text-[10px] text-slate-500 dark:text-slate-400" x-text="formatSavedHostEndpoint(sh)"></div>
                   </div>
 
                   <div class="flex shrink-0 items-center gap-0.5">
@@ -1639,11 +1694,13 @@
             <div class="space-y-1">
               <div class="flex items-center justify-between">
                 <label class="text-[10.5px] font-medium text-slate-600 dark:text-slate-300" x-text="t('hostAliasLabel')"></label>
-                <span class="text-[9.5px] text-slate-400 dark:text-slate-500" x-text="t('hostAliasHint')"></span>
+                <span class="text-[9.5px] text-slate-500 dark:text-slate-400" x-text="t('hostAliasHint')"></span>
               </div>
               <input
                 type="text"
+                data-mgr-alias-input
                 x-model="hostManagerForm.alias"
+                @keydown.enter.prevent="saveManagedHost()"
                 :placeholder="t('hostAliasPlaceholder')"
                 class="hop-input w-full rounded-lg px-2.5 py-1.5 text-xs"
               />
@@ -1654,6 +1711,7 @@
                 <input
                   type="text"
                   x-model="hostManagerForm.host"
+                  @keydown.enter.prevent="saveManagedHost()"
                   :placeholder="t('hostPlaceholder')"
                   class="hop-input font-mono-code w-full rounded-lg px-2.5 py-1.5 text-xs"
                 />
@@ -1664,6 +1722,7 @@
                   min="1"
                   max="65535"
                   x-model.number="hostManagerForm.port"
+                  @keydown.enter.prevent="saveManagedHost()"
                   placeholder="22"
                   class="hop-input font-mono-code w-full rounded-lg px-2 py-1.5 text-center text-xs"
                 />
@@ -1675,6 +1734,7 @@
                 <input
                   type="text"
                   x-model="hostManagerForm.user"
+                  @keydown.enter.prevent="saveManagedHost()"
                   :placeholder="t('usernamePlaceholder')"
                   class="hop-input font-mono-code w-full rounded-lg px-2.5 py-1.5 text-xs"
                 />

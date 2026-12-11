@@ -678,13 +678,13 @@ document.addEventListener("alpine:init", () => {
 
       if (state === "connecting") {
         return dark
-          ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)] animate-pulse"
-          : "bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.55)] animate-pulse";
+          ? "bg-amber-400 ring-2 ring-amber-400/25 animate-pulse"
+          : "bg-amber-500 ring-2 ring-amber-500/20 animate-pulse";
       }
       if (state === "error") {
         return dark
-          ? "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)] animate-pulse"
-          : "bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.55)] animate-pulse";
+          ? "bg-rose-400 ring-2 ring-rose-400/25"
+          : "bg-rose-500 ring-2 ring-rose-500/20";
       }
       if (state !== "connected") {
         return dark ? "bg-slate-500" : "bg-slate-400";
@@ -693,17 +693,17 @@ document.addEventListener("alpine:init", () => {
       const ms = st ? st.latencyMs : -1;
       if (typeof ms !== "number" || ms < 0 || ms < 100) {
         return dark
-          ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)] animate-pulse"
-          : "bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.55)] animate-pulse";
+          ? "bg-emerald-400 ring-2 ring-emerald-400/25"
+          : "bg-emerald-500 ring-2 ring-emerald-500/20";
       }
       if (ms <= 300) {
         return dark
-          ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)] animate-pulse"
-          : "bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.55)] animate-pulse";
+          ? "bg-amber-400 ring-2 ring-amber-400/25"
+          : "bg-amber-500 ring-2 ring-amber-500/20";
       }
       return dark
-        ? "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)] animate-pulse"
-        : "bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.55)] animate-pulse";
+        ? "bg-rose-400 ring-2 ring-rose-400/25"
+        : "bg-rose-500 ring-2 ring-rose-500/20";
     },
 
     isTunnelBusy(id) {
@@ -1391,6 +1391,10 @@ document.addEventListener("alpine:init", () => {
         key_path: "",
         passphrase: "",
       };
+      this.$nextTick(() => {
+        const el = document.querySelector("[data-mgr-alias-input]");
+        if (el) el.focus();
+      });
     },
 
     startEditManagedHost(sh) {
@@ -1408,6 +1412,10 @@ document.addEventListener("alpine:init", () => {
         key_path: sh.key_path || "",
         passphrase: sh.passphrase || "",
       };
+      this.$nextTick(() => {
+        const el = document.querySelector("[data-mgr-alias-input]");
+        if (el) el.focus();
+      });
     },
 
     cancelEditManagedHost() {
@@ -1593,6 +1601,16 @@ document.addEventListener("alpine:init", () => {
       const port = Number(hop.port) || 22;
       this.aliasInput = existing ? existing.alias : `${user}@${(hop.host || "").trim()}:${port}`;
       this.aliasModalHopIndex = idx;
+      this.$nextTick(() => {
+        const inputs = document.querySelectorAll("[data-alias-input]");
+        for (const el of inputs) {
+          if (el.offsetParent !== null) {
+            el.focus();
+            el.select();
+            break;
+          }
+        }
+      });
     },
 
     async confirmSaveHost(asNew = false) {
