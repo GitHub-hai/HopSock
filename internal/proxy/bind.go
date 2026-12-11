@@ -35,14 +35,14 @@ func ClassifyBindError(err error) (reason, code string) {
 	switch {
 	case strings.Contains(msg, "address already in use") ||
 		strings.Contains(msg, "only one usage of each socket address"):
-		return "端口已被占用", "in_use"
+		return "address already in use", "in_use"
 	case strings.Contains(msg, "permission denied") ||
 		strings.Contains(msg, "access is denied") ||
 		strings.Contains(msg, "forbidden by its access permissions"):
-		return "权限不足（请尝试高位端口或管理员权限）", "permission"
+		return "permission denied", "permission"
 	case strings.Contains(msg, "cannot assign requested address") ||
 		strings.Contains(msg, "requested address is not valid"):
-		return "网卡地址不可用", "unavailable"
+		return "address not available", "unavailable"
 	default:
 		return err.Error(), "other"
 	}
@@ -152,7 +152,7 @@ func BindListenersOnAddrs(listenAddr string, targetIPs []string, listenPort int)
 	if len(targetIPs) == 0 {
 		report.Failed = append(report.Failed, BindError{
 			Addr:       net.JoinHostPort(listenAddr, strconv.Itoa(listenPort)),
-			Reason:     "未找到可监听的网络接口地址",
+			Reason:     "no listenable network interface address found",
 			ReasonCode: "unavailable",
 		})
 		return nil, report
@@ -205,10 +205,10 @@ func FormatBindSummary(report BindReport) string {
 	}
 	if report.ListenAddr != "0.0.0.0" {
 		f := report.Failed[0]
-		return fmt.Sprintf("%s %s", f.Addr, f.Reason)
+		return fmt.Sprintf("listen tcp %s failed (%s)", f.Addr, f.Reason)
 	}
 	if report.Status == "failed" {
-		return fmt.Sprintf("0.0.0.0:%d 所有网卡端口均监听失败（如 %s %s）", report.ListenPort, report.Failed[0].Addr, report.Failed[0].Reason)
+		return fmt.Sprintf("failed to bind any interface on 0.0.0.0:%d (%s: %s)", report.ListenPort, report.Failed[0].Addr, report.Failed[0].Reason)
 	}
-	return fmt.Sprintf("0.0.0.0:%d 部分网卡监听成功（%d 成功 / %d 失败）", report.ListenPort, len(report.Succeeded), len(report.Failed))
+	return fmt.Sprintf("partially bound on 0.0.0.0:%d (%d bound / %d failed)", report.ListenPort, len(report.Succeeded), len(report.Failed))
 }

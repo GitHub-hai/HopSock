@@ -361,7 +361,7 @@ func (c *Chain) sendKeepAlive(ctx context.Context, client *ssh.Client) (int64, e
 // Ping 立即向最后一级 SSH 跳板发送一次 keepalive@openssh.com 请求并测量往返延迟（毫秒）。
 func (c *Chain) Ping(ctx context.Context) (int64, error) {
 	if c == nil {
-		return -1, errors.New("SSH 隧道未连接或已断开")
+		return -1, errors.New("SSH tunnel is not connected")
 	}
 	c.mu.RLock()
 	closed := c.closed
@@ -372,7 +372,7 @@ func (c *Chain) Ping(ctx context.Context) (int64, error) {
 	c.mu.RUnlock()
 
 	if closed || last == nil {
-		return -1, errors.New("SSH 隧道未连接或已断开")
+		return -1, errors.New("SSH tunnel is not connected")
 	}
 	return c.sendKeepAlive(ctx, last)
 }
@@ -403,7 +403,7 @@ func (c *Chain) DialContext(ctx context.Context, network, addr string) (net.Conn
 	c.mu.RUnlock()
 
 	if closed || last == nil {
-		return nil, errors.New("SSH 隧道未连接或已断开")
+		return nil, errors.New("SSH tunnel is not connected")
 	}
 	return dialViaClient(ctx, last, network, addr)
 }
@@ -450,7 +450,7 @@ func Probe(ctx context.Context, hops []config.HopConfig, dialTimeout time.Durati
 // ProbeWithLogReason 执行链式拨测，同时返回面向 UI 的错误以及标准英文日志原因（logReason）。
 func ProbeWithLogReason(ctx context.Context, hops []config.HopConfig, dialTimeout time.Duration) (int64, string, error) {
 	if len(hops) == 0 {
-		return -1, "at least 1 SSH hop is required", errors.New("至少需要 1 个 SSH 跳板节点")
+		return -1, "at least 1 SSH hop is required", errors.New("At least 1 SSH hop is required")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -469,7 +469,7 @@ func ProbeWithLogReason(ctx context.Context, hops []config.HopConfig, dialTimeou
 		hopIdx := i + 1
 		host := strings.TrimSpace(hop.Host)
 		if host == "" {
-			return -1, "host address is empty", fmt.Errorf("第 %d 跳主机地址不能为空", hopIdx)
+			return -1, "host address is empty", fmt.Errorf("Hop #%d host address is required", hopIdx)
 		}
 		port := hop.Port
 		if port <= 0 || port > 65535 {
@@ -485,7 +485,7 @@ func ProbeWithLogReason(ctx context.Context, hops []config.HopConfig, dialTimeou
 		addr := net.JoinHostPort(host, strconv.Itoa(port))
 
 		if hop.AuthType == config.AuthKey && strings.TrimSpace(hop.KeyPath) == "" {
-			return -1, "private key path is required", fmt.Errorf("第 %d 跳 (%s) 未指定私钥文件路径", hopIdx, addr)
+			return -1, "private key path is required", fmt.Errorf("Hop #%d (%s): private key path is required", hopIdx, addr)
 		}
 		authMethods, err := buildAuthMethods(hop)
 		if err != nil {
@@ -534,37 +534,37 @@ func ProbeWithLogReason(ctx context.Context, hops []config.HopConfig, dialTimeou
 
 func formatProbeErrors(hopIdx int, addr, stage string, err error) (error, string) {
 	if err == nil {
-		return fmt.Errorf("第 %d 跳 (%s) 连接失败", hopIdx, addr), "connection failed"
+		return fmt.Errorf("Hop #%d (%s) connection failed", hopIdx, addr), "connection failed"
 	}
 	if stage == "auth_cfg" {
-		return fmt.Errorf("第 %d 跳 (%s) 私钥配置错误: %v", hopIdx, addr, err), fmt.Sprintf("private key config error: %v", err)
+		return fmt.Errorf("Hop #%d (%s) private key error: %v", hopIdx, addr, err), fmt.Sprintf("private key config error: %v", err)
 	}
 
 	var netErr net.Error
 	lower := strings.ToLower(err.Error())
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) || strings.Contains(lower, "i/o timeout") || strings.Contains(lower, "timed out") {
-		return fmt.Errorf("第 %d 跳 (%s) 连接超时", hopIdx, addr), "connection timed out"
+		return fmt.Errorf("Hop #%d (%s) connection timed out", hopIdx, addr), "connection timed out"
 	}
 
 	if stage == "ssh" {
 		var mismatchErr *HostKeyMismatchError
 		if errors.As(err, &mismatchErr) {
-			return fmt.Errorf("第 %d 跳 (%s) 主机密钥变更（疑似中间人攻击）", hopIdx, addr), "ssh host key mismatch (possible MITM)"
+			return fmt.Errorf("Hop #%d (%s) host key mismatch (possible MITM)", hopIdx, addr), "ssh host key mismatch (possible MITM)"
 		}
 		if strings.Contains(lower, "unable to authenticate") || strings.Contains(lower, "permission denied") || strings.Contains(lower, "no supported methods remain") {
-			return fmt.Errorf("第 %d 跳 (%s) 认证失败", hopIdx, addr), "ssh authentication failed"
+			return fmt.Errorf("Hop #%d (%s) authentication failed", hopIdx, addr), "ssh authentication failed"
 		}
-		return fmt.Errorf("第 %d 跳 (%s) SSH 握手失败: %v", hopIdx, addr, err), fmt.Sprintf("ssh handshake failed: %v", err)
+		return fmt.Errorf("Hop #%d (%s) SSH handshake failed: %v", hopIdx, addr, err), fmt.Sprintf("ssh handshake failed: %v", err)
 	}
 
 	if strings.Contains(lower, "connection refused") || strings.Contains(lower, "actively refused") {
-		return fmt.Errorf("第 %d 跳 (%s) 连接被拒绝", hopIdx, addr), "connection refused"
+		return fmt.Errorf("Hop #%d (%s) connection refused", hopIdx, addr), "connection refused"
 	}
 	if strings.Contains(lower, "no such host") || strings.Contains(lower, "lookup") {
-		return fmt.Errorf("第 %d 跳 (%s) 无法解析主机", hopIdx, addr), "host lookup failed"
+		return fmt.Errorf("Hop #%d (%s) host lookup failed", hopIdx, addr), "host lookup failed"
 	}
 	if strings.Contains(lower, "network is unreachable") || strings.Contains(lower, "no route to host") {
-		return fmt.Errorf("第 %d 跳 (%s) 网络不可达", hopIdx, addr), "network unreachable"
+		return fmt.Errorf("Hop #%d (%s) network unreachable", hopIdx, addr), "network unreachable"
 	}
-	return fmt.Errorf("第 %d 跳 (%s) 连接失败: %v", hopIdx, addr, err), fmt.Sprintf("connection failed: %v", err)
+	return fmt.Errorf("Hop #%d (%s) connection failed: %v", hopIdx, addr, err), fmt.Sprintf("connection failed: %v", err)
 }

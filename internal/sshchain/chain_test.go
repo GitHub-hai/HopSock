@@ -338,7 +338,7 @@ func TestProbeMultiHopSuccessAndErrorReporting(t *testing.T) {
 		{ID: "1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
 		{ID: "2", Host: h2, Port: p2, Username: "u2", AuthType: config.AuthPassword, Password: "wrong"},
 	}, 3*time.Second)
-	if err == nil || !strings.Contains(err.Error(), "第 2 跳") || !strings.Contains(err.Error(), "认证失败") {
+	if err == nil || !strings.Contains(err.Error(), "Hop #2") || !strings.Contains(strings.ToLower(err.Error()), "authentication failed") {
 		t.Fatalf("expected hop 2 auth failure message, got: %v", err)
 	}
 
@@ -353,7 +353,7 @@ func TestProbeMultiHopSuccessAndErrorReporting(t *testing.T) {
 	_, err = Probe(context.Background(), []config.HopConfig{
 		{ID: "1", Host: deadHost, Port: deadPort, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
 	}, 2*time.Second)
-	if err == nil || !strings.Contains(err.Error(), "第 1 跳") {
+	if err == nil || !strings.Contains(err.Error(), "Hop #1") {
 		t.Fatalf("expected hop 1 failure message, got: %v", err)
 	}
 }

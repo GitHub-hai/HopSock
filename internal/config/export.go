@@ -71,7 +71,7 @@ func BuildExportPayload(t TunnelConfig) ([]byte, error) {
 
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("序列化导出配置失败: %w", err)
+		return nil, fmt.Errorf("failed to marshal export payload: %w", err)
 	}
 	return append(data, '\n'), nil
 }
@@ -80,16 +80,16 @@ func BuildExportPayload(t TunnelConfig) ([]byte, error) {
 func ParseImportPayload(data []byte) (TunnelConfig, bool, error) {
 	var doc TunnelExportFile
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return TunnelConfig{}, false, fmt.Errorf("JSON 格式无效: %w", err)
+		return TunnelConfig{}, false, fmt.Errorf("invalid JSON format: %w", err)
 	}
 	if !strings.EqualFold(strings.TrimSpace(doc.App), ExportAppName) || doc.Version < 1 {
-		return TunnelConfig{}, false, errors.New("不是有效的 HopSock 隧道导出文件")
+		return TunnelConfig{}, false, errors.New("invalid HopSock tunnel export file")
 	}
 	if len(doc.Tunnel.Hops) == 0 {
-		return TunnelConfig{}, false, errors.New("导出文件中未包含任何 SSH 跳板节点")
+		return TunnelConfig{}, false, errors.New("export file contains no SSH hops")
 	}
 	if doc.Tunnel.ListenPort < 1 || doc.Tunnel.ListenPort > 65535 {
-		return TunnelConfig{}, false, errors.New("导出文件中的监听端口无效 (必须在 1~65535 之间)")
+		return TunnelConfig{}, false, errors.New("invalid listen port in export file (must be 1..65535)")
 	}
 
 	now := time.Now().UnixNano()

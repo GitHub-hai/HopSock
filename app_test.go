@@ -9,7 +9,9 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/crypto/ssh"
@@ -159,7 +161,7 @@ func TestMultiTunnelConcurrentIsolationAndPortConflict(t *testing.T) {
 
 	// 验证端口冲突拦截
 	st3, err := app.ConnectTunnel("t3-conflict", cfg)
-	if err == nil || !strings.Contains(err.Error(), "占用") || st3.State != StateError {
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "already in use") || st3.State != StateError {
 		t.Fatalf("expected port conflict error, got state=%s err=%v", st3.State, err)
 	}
 
@@ -357,7 +359,7 @@ func TestHopConnectivityBinding(t *testing.T) {
 	failRes, err := app.TestHopConnectivity([]config.HopConfig{
 		{ID: "h1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "wrong"},
 	}, 0)
-	if err != nil || failRes == nil || failRes.Success || !strings.Contains(failRes.ErrorMsg, "认证失败") {
+	if err != nil || failRes == nil || failRes.Success || !strings.Contains(strings.ToLower(failRes.ErrorMsg), "authentication failed") {
 		t.Fatalf("expected auth failure ProbeResult, got res=%+v err=%v", failRes, err)
 	}
 }
@@ -517,7 +519,7 @@ func TestBindFirstAndRollbackOnSSHFailure(t *testing.T) {
 	probeLogs := gsProbe.Tunnels["t-occupied"].Logs
 	var sawProbeOK, sawProbeErr bool
 	for _, entry := range probeLogs {
-		if strings.Contains(entry.Message, "[INFO] Probe hop #1") && strings.Contains(entry.Message, "succeeded:") {
+		if strings.Contains(entry.Message, "[INFO] Probe hop #1") && strings.Contains(entry.Message, ") OK (") {
 			sawProbeOK = true
 		}
 		if strings.Contains(entry.Message, "[ERROR] Probe hop #1") && strings.Contains(entry.Message, "ssh authentication failed") {
@@ -601,5 +603,184 @@ func TestBindFirstAndRollbackOnSSHFailure(t *testing.T) {
 			}
 			_ = chkLn.Close()
 		}
+	}
+}
+
+func startControllableTestSSH(t *testing.T, user, password string) (string, int, func()) {
+	t.Helper()
+	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("gen host key: %v", err)
+	}
+	signer, err := ssh.NewSignerFromKey(hostPriv)
+	if err != nil {
+		t.Fatalf("signer: %v", err)
+	}
+	srvCfg := &ssh.ServerConfig{
+		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			if c.User() == user && string(pass) == password {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("unauthorized")
+		},
+	}
+	srvCfg.AddHostKey(signer)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen ssh: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var mu sync.Mutex
+	var activeConns []net.Conn
+
+	go func() {
+		for {
+			raw, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			activeConns = append(activeConns, raw)
+			mu.Unlock()
+			go func(c net.Conn) {
+				defer c.Close()
+				sc, chans, reqs, err := ssh.NewServerConn(c, srvCfg)
+				if err != nil {
+					return
+				}
+				defer sc.Close()
+				go func() {
+					for r := range reqs {
+						if r.WantReply {
+							_ = r.Reply(true, nil)
+						}
+					}
+				}()
+				for ch := range chans {
+					_ = ch.Reject(ssh.UnknownChannelType, "unsupported")
+				}
+			}(raw)
+		}
+	}()
+
+	dropAll := func() {
+		mu.Lock()
+		conns := append([]net.Conn(nil), activeConns...)
+		activeConns = nil
+		mu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}
+
+	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+	return host, port, dropAll
+}
+
+func TestUnexpectedDropVsManualDisconnect(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	h1, p1, _ := startControllableTestSSH(t, "u1", "pw1")
+	h2, p2, dropSSH2 := startControllableTestSSH(t, "u2", "pw2")
+
+	lp1 := reserveFreePort(t)
+	lp2 := reserveFreePort(t)
+	if lp1 == lp2 {
+		lp2 = lp1 + 1
+	}
+
+	app := NewApp()
+	t.Cleanup(func() {
+		app.DisconnectAll()
+	})
+
+	cfg := config.AppConfig{
+		ActiveID: "t1",
+		Tunnels: []config.TunnelConfig{
+			{
+				ID:         "t1",
+				Name:       "手动断开",
+				ListenAddr: "127.0.0.1",
+				ListenPort: lp1,
+				Protocol:   config.ProtoMixed,
+				Hops: []config.HopConfig{
+					{ID: "h1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+				},
+			},
+			{
+				ID:         "t2",
+				Name:       "异常掉线",
+				ListenAddr: "127.0.0.1",
+				ListenPort: lp2,
+				Protocol:   config.ProtoMixed,
+				Hops: []config.HopConfig{
+					{ID: "h2", Host: h2, Port: p2, Username: "u2", AuthType: config.AuthPassword, Password: "pw2"},
+				},
+			},
+		},
+	}
+
+	st1, err := app.ConnectTunnel("t1", cfg)
+	if err != nil || st1.State != StateConnected || st1.IsDropped {
+		t.Fatalf("ConnectTunnel t1 failed: state=%s dropped=%v err=%v", st1.State, st1.IsDropped, err)
+	}
+	st2, err := app.ConnectTunnel("t2", cfg)
+	if err != nil || st2.State != StateConnected || st2.IsDropped {
+		t.Fatalf("ConnectTunnel t2 failed: state=%s dropped=%v err=%v", st2.State, st2.IsDropped, err)
+	}
+
+	// 1. 主动断开 t1：恢复灰色待机态且 IsDropped=false
+	disc1 := app.DisconnectTunnel("t1")
+	if disc1.State != StateDisconnected || disc1.IsDropped {
+		t.Fatalf("expected manual disconnect IsDropped=false, got state=%s dropped=%v", disc1.State, disc1.IsDropped)
+	}
+
+	// 2. 服务端强制断开 t2 的底层 SSH TCP 连接：应被标记为 StateError + IsDropped=true
+	dropSSH2()
+	var st2Dropped TunnelStatus
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		gs := app.GetAllStatus()
+		st2Dropped = gs.Tunnels["t2"]
+		if st2Dropped.State == StateError && st2Dropped.IsDropped {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if st2Dropped.State != StateError || !st2Dropped.IsDropped {
+		t.Fatalf("expected unexpected drop to set StateError + IsDropped=true, got state=%s dropped=%v", st2Dropped.State, st2Dropped.IsDropped)
+	}
+
+	// 3. 手动确认清除掉线状态：恢复 StateDisconnected + IsDropped=false
+	ack := app.AcknowledgeTunnelDrop("t2")
+	if ack.State != StateDisconnected || ack.IsDropped {
+		t.Fatalf("expected AcknowledgeTunnelDrop to clear drop, got state=%s dropped=%v", ack.State, ack.IsDropped)
+	}
+
+	// 4. 再次连接 -> 再次强制掉线 -> 重新连接成功应自动清除 IsDropped
+	st2, err = app.ConnectTunnel("t2", cfg)
+	if err != nil || st2.State != StateConnected || st2.IsDropped {
+		t.Fatalf("reconnect t2 failed: state=%s dropped=%v err=%v", st2.State, st2.IsDropped, err)
+	}
+	dropSSH2()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		gs := app.GetAllStatus()
+		if gs.Tunnels["t2"].IsDropped {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !app.GetAllStatus().Tunnels["t2"].IsDropped {
+		t.Fatal("expected t2 IsDropped=true before reconnect test")
+	}
+
+	st2Reconnected, err := app.ConnectTunnel("t2", cfg)
+	if err != nil || st2Reconnected.State != StateConnected || st2Reconnected.IsDropped {
+		t.Fatalf("expected successful reconnect to clear IsDropped, got state=%s dropped=%v err=%v", st2Reconnected.State, st2Reconnected.IsDropped, err)
 	}
 }

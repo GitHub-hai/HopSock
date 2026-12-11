@@ -289,8 +289,12 @@
             @click="selectTunnel(tun.id)"
             class="flex shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-500"
             :class="tun.id === activeTunnel.id
-              ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-300 shadow-sm dark:bg-indigo-500/20 dark:text-white dark:ring-indigo-400/45'
-              : 'bg-white/75 text-slate-600 ring-1 ring-slate-200/80 hover:bg-white hover:text-slate-900 dark:bg-white/[0.03] dark:text-slate-400 dark:ring-0 dark:hover:bg-white/[0.07] dark:hover:text-slate-200'"
+              ? (isTunnelDropped(tun.id)
+                ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-300 shadow-sm dark:bg-rose-500/20 dark:text-rose-100 dark:ring-rose-400/50'
+                : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-300 shadow-sm dark:bg-indigo-500/20 dark:text-white dark:ring-indigo-400/45')
+              : (isTunnelDropped(tun.id)
+                ? 'bg-rose-50/75 text-rose-700 ring-1 ring-rose-300/80 hover:bg-rose-50 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-500/35 dark:hover:bg-rose-500/15'
+                : 'bg-white/75 text-slate-600 ring-1 ring-slate-200/80 hover:bg-white hover:text-slate-900 dark:bg-white/[0.03] dark:text-slate-400 dark:ring-0 dark:hover:bg-white/[0.07] dark:hover:text-slate-200')"
           >
             <span
               class="h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-300"
@@ -309,9 +313,14 @@
           :title="t('allTunnelsMenuTip')"
           :aria-label="t('allTunnelsMenuTip')"
           :aria-expanded="tunnelMenuOpen"
-          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md bg-white text-slate-600 ring-1 ring-slate-200 transition-colors hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-white/[0.05] dark:text-slate-300 dark:ring-white/10 dark:hover:bg-indigo-500/25 dark:hover:text-white dark:focus-visible:ring-indigo-400"
+          class="relative flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md bg-white text-slate-600 ring-1 ring-slate-200 transition-colors hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-white/[0.05] dark:text-slate-300 dark:ring-white/10 dark:hover:bg-indigo-500/25 dark:hover:text-white dark:focus-visible:ring-indigo-400"
           :class="tunnelMenuOpen ? 'bg-indigo-50 text-indigo-700 ring-indigo-300 dark:bg-indigo-500/25 dark:text-white dark:ring-indigo-400/45' : ''"
         >
+          <span
+            x-show="hasHiddenDroppedTunnels"
+            class="pointer-events-none absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-slate-100 dark:bg-rose-400 dark:ring-slate-950"
+            aria-hidden="true"
+          ></span>
           <svg
             class="h-3.5 w-3.5 transition-transform duration-150"
             :class="tunnelMenuOpen ? 'rotate-180' : ''"
@@ -401,22 +410,33 @@
                   :class="getStatusDotClass(tun)"
                 ></span>
                 <span class="font-mono-code shrink-0 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300" x-text="tun.listenPort || 10808"></span>
-                <span class="truncate text-[11px] text-slate-700 dark:text-slate-200" x-text="(tun.name || '').trim() || t('untitled')"></span>
+                <span
+                  class="truncate text-[11px]"
+                  :class="isTunnelDropped(tun.id) ? 'font-medium text-rose-600 dark:text-rose-300' : 'text-slate-700 dark:text-slate-200'"
+                  x-text="(tun.name || '').trim() || t('untitled')"
+                ></span>
               </div>
 
-              <svg
-                x-show="tun.id === activeTunnel.id"
-                class="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-300"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.4"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M20 6L9 17l-5-5"></path>
-              </svg>
+              <div class="flex shrink-0 items-center gap-1">
+                <span
+                  x-show="isTunnelDropped(tun.id)"
+                  class="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-600 ring-1 ring-rose-400/40 dark:bg-rose-500/20 dark:text-rose-300"
+                  x-text="t('droppedBadge')"
+                ></span>
+                <svg
+                  x-show="tun.id === activeTunnel.id"
+                  class="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-300"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M20 6L9 17l-5-5"></path>
+                </svg>
+              </div>
 
               <!-- 下方插入指示线 -->
               <div
@@ -640,7 +660,10 @@
           </svg>
         </template>
         <template x-if="isConnected">
-          <span class="h-2.5 w-2.5 rounded-full bg-white/95 ring-2 ring-white/35 dark:bg-emerald-100 dark:ring-emerald-200/40"></span>
+          <svg class="h-4 w-4 text-white/95" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2v10"></path>
+            <path d="M18.36 6.64a9 9 0 11-12.73 0"></path>
+          </svg>
         </template>
         <template x-if="!isConnected && !isConnecting">
           <svg class="h-5 w-5 transition-transform duration-200 group-hover:scale-110" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1045,13 +1068,27 @@
     <footer class="relative z-20 shrink-0 border-t border-slate-200/90 bg-white/90 backdrop-blur-xl transition-colors duration-200 dark:border-white/[0.08] dark:bg-slate-950/90">
       <!-- 全局状态摘要与全部启动/断开 -->
       <div class="border-b border-slate-200/70 dark:border-white/[0.05]">
-        <div class="mx-auto flex h-8 w-full max-w-[960px] items-center justify-between px-3 text-[11px]">
+        <div class="mx-auto flex h-8 w-full max-w-[960px] items-center justify-between gap-2 px-3 text-[11px]">
         <div class="flex items-center gap-1.5 min-w-0">
           <span
-            class="h-1.5 w-1.5 shrink-0 rounded-full"
-            :class="runningCount > 0 ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-slate-400 dark:bg-slate-500'"
+            class="shrink-0 tabular-nums font-medium"
+            :class="runningCount > 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-500 dark:text-slate-400'"
+            x-text="t('globalRunningRatio', { running: runningCount, total: config.tunnels.length })"
           ></span>
-          <span class="truncate font-medium" :class="runningCount > 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-500 dark:text-slate-400'" x-text="runningCount > 0 ? t('runningSummary', { count: runningCount }) : t('allStandby')"></span>
+          <button
+            x-show="droppedTunnels.length > 0"
+            type="button"
+            @click="jumpToDroppedTunnel()"
+            :title="t('droppedPillTip')"
+            class="flex min-w-0 max-w-[140px] cursor-pointer items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-700 ring-1 ring-rose-400/45 transition-colors hover:bg-rose-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:bg-rose-500/20 dark:text-rose-200 dark:ring-rose-400/40 dark:hover:bg-rose-500/30"
+          >
+            <svg class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"></path>
+              <line x1="12" y1="9" x2="12" y2="13"></line>
+              <line x1="12" y1="17" x2="12.01" y2="17"></line>
+            </svg>
+            <span class="truncate tabular-nums" x-text="droppedPillText"></span>
+          </button>
         </div>
         <div class="flex shrink-0 items-center gap-1.5">
           <button
@@ -1116,39 +1153,50 @@
         </div>
       </div>
 
-      <!-- 单行状态栏触发条 -->
+      <!-- 单行状态栏触发条（双灯合一：唯一状态信号灯 + 延迟/状态文案 + 单行详情） -->
       <div class="mx-auto flex h-8 w-full max-w-[960px] items-center justify-between gap-2 px-3">
         <button
           type="button"
-          @click="toggleLogs"
-          class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-500 rounded"
+          @click="isConnected ? pingActiveTunnel() : toggleLogs()"
+          :disabled="isConnected && pinging"
+          :title="isConnected ? t('pingTip') : t('toggleLogsTip')"
+          :aria-label="isConnected ? t('pingTip') : t('toggleLogsTip')"
+          class="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md bg-slate-100/90 px-2 py-0.5 transition-colors hover:bg-slate-200/80 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-500 dark:bg-white/[0.05] dark:hover:bg-white/[0.1] dark:focus-visible:ring-indigo-400"
         >
           <span
             class="h-2 w-2 shrink-0 rounded-full transition-colors duration-300"
             :class="getStatusDotClass(activeTunnel)"
           ></span>
           <span
+            class="font-mono-code tabular-nums whitespace-nowrap text-[10.5px] font-semibold"
+            :class="[unifiedStatusTextClass, pinging ? 'amber-pulse' : '']"
+            x-text="unifiedStatusText"
+          ></span>
+        </button>
+
+        <button
+          type="button"
+          @click="toggleLogs"
+          :title="t('toggleLogsTip')"
+          class="flex min-w-0 flex-1 cursor-pointer items-center rounded py-1 text-left transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-500"
+        >
+          <span
             aria-live="polite"
             class="truncate text-[11px]"
-            :class="isError ? 'text-rose-600 font-medium dark:text-rose-300' : 'text-slate-600 dark:text-slate-300'"
-            x-text="statusBarText"
+            :class="(isError || isActiveDropped) ? 'font-medium text-rose-600 dark:text-rose-300' : 'text-slate-500 dark:text-slate-400'"
+            x-text="footerDetailText"
           ></span>
         </button>
 
         <div class="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
           <button
-            x-show="isConnected"
+            x-show="isActiveDropped"
             type="button"
-            @click.stop="pingActiveTunnel"
-            :disabled="pinging"
-            :title="t('pingTip')"
-            :aria-label="t('pingTip')"
-            class="font-mono-code tabular-nums flex cursor-pointer items-center gap-1 rounded bg-slate-200/75 px-1.5 py-0.5 text-[10px] font-semibold transition-all hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-500 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] dark:focus-visible:ring-indigo-400"
-            :class="[latencyBadgeClass, pinging ? 'amber-pulse' : '']"
-          >
-            <span class="h-1.5 w-1.5 rounded-full bg-current"></span>
-            <span x-text="latencyText"></span>
-          </button>
+            @click.stop="acknowledgeActiveDrop()"
+            :title="t('dismissDropTip')"
+            class="cursor-pointer rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 ring-1 ring-rose-400/40 transition-colors hover:bg-rose-500/25 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-rose-500 dark:bg-rose-500/20 dark:text-rose-200 dark:hover:bg-rose-500/30"
+            x-text="t('dismissDropBtn')"
+          ></button>
 
           <button
             type="button"

@@ -49,7 +49,7 @@ func deriveMachineKey() ([]byte, error) {
 			if err == nil {
 				err = rawErr
 			}
-			return nil, fmt.Errorf("获取设备唯一标识失败: %w", err)
+			return nil, fmt.Errorf("failed to retrieve machine ID: %w", err)
 		}
 		id = rawID
 	}
@@ -79,16 +79,16 @@ func EncryptSecret(plain string) (string, error) {
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return "", fmt.Errorf("初始化 AES 失败: %w", err)
+		return "", fmt.Errorf("failed to initialize AES cipher: %w", err)
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return "", fmt.Errorf("初始化 GCM 失败: %w", err)
+		return "", fmt.Errorf("failed to initialize GCM: %w", err)
 	}
 
 	nonce := make([]byte, gcmNonceSize)
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", fmt.Errorf("生成随机 Nonce 失败: %w", err)
+		return "", fmt.Errorf("failed to generate random nonce: %w", err)
 	}
 
 	sealed := gcm.Seal(nonce, nonce, []byte(plain), nil)
@@ -107,10 +107,10 @@ func DecryptSecret(val string) (plain string, wasEncrypted bool, err error) {
 	encoded := strings.TrimPrefix(val, encPrefix)
 	raw, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return "", true, fmt.Errorf("密文 Base64 解码失败: %w", err)
+		return "", true, fmt.Errorf("failed to decode base64 ciphertext: %w", err)
 	}
 	if len(raw) <= gcmNonceSize {
-		return "", true, errors.New("密文长度无效")
+		return "", true, errors.New("invalid ciphertext length")
 	}
 
 	key, err := keyProvider()
@@ -120,18 +120,18 @@ func DecryptSecret(val string) (plain string, wasEncrypted bool, err error) {
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return "", true, fmt.Errorf("初始化 AES 失败: %w", err)
+		return "", true, fmt.Errorf("failed to initialize AES cipher: %w", err)
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return "", true, fmt.Errorf("初始化 GCM 失败: %w", err)
+		return "", true, fmt.Errorf("failed to initialize GCM: %w", err)
 	}
 
 	nonce := raw[:gcmNonceSize]
 	ciphertext := raw[gcmNonceSize:]
 	plainBytes, err := gcm.Open(nil, nonce, ciphertext, nil)
 	if err != nil {
-		return "", true, fmt.Errorf("AES-GCM 解密校验失败: %w", err)
+		return "", true, fmt.Errorf("AES-GCM authentication failed: %w", err)
 	}
 	return string(plainBytes), true, nil
 }

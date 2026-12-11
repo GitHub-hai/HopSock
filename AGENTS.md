@@ -11,7 +11,7 @@
 3. **单实例互斥与自更新**：`main.go` 在启动 Wails 前通过 `singleinstance_guard.go`（`!bindings`）持有 `~/.hopsock/hopsock.lock`，而 `singleinstance_guard_bindings.go`（`bindings`）跳过抢锁以避免 `wails build` 生成绑定时被运行中实例阻塞；自更新 `update.go` 在 `cmd.Start()` 前必须先释放锁（`releaseInstanceLock()`），释放锁时不得删除锁文件以避免 POSIX inode 竞态。
 4. **关闭拦截与配置兼容**：`beforeClose` / `RequestClose` 按 `close_action`（`""` / `"tray"` / `"quit"`）分流，真实退出前须置 `isQuitting=true`；扩展 `AppConfig` 字段须保证老配置缺省零值安全并同步更新 `Clone()` / `Normalize()`。
 5. **前端双主题**：Tailwind CSS v4 使用 `@custom-variant dark (&:where(.dark, .dark *));`，新增 UI 须同时适配浅色与 `dark:` 样式。
-6. **运行日志强制英文**：所有输出至底部运行日志面板的后端日志（`appendTunnelLog`、`appendGlobalLog`、`OnLog`/`onLog`、`LoadWarning` 等）及前端日志区默认就绪文案，必须统一使用简洁的标准英文与 `[INFO]` / `[WARN]` / `[ERROR]` 级别前缀，严禁输出中文日志或随界面语言变动；其余前端 UI 文案与弹窗提示继续跟随 `zh` / `en` 语言设置。
+6. **运行日志与底栏状态强制英文**：所有 Go 后端运行时错误/状态摘要、输出至底部运行日志面板的日志（`appendTunnelLog`、`appendGlobalLog`、`OnLog`/`onLog`、`LoadWarning` 等）以及界面最底部单行日志摘要栏（`statusBarText`、`footerDetailText`、`showStatusNotice` 与空日志就绪文案），必须统一使用简洁的标准英文与 `[INFO]` / `[WARN]` / `[ERROR]` 级别前缀，严禁输出中文日志或随界面语言变动；其余前端表单/按钮/弹窗文案、托盘菜单与系统文件对话框标题继续跟随 `zh` / `en` 语言设置。
 7. **Git 忽略规则**：禁止提交 `build/bin/`、`frontend/wailsjs/` 与任何明文或密文 `hopsock.json`。
 
 ## 验证命令

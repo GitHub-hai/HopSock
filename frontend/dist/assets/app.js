@@ -158,6 +158,18 @@ const I18N = {
     proxyAuthUserPlaceholder: "代理认证用户（选填）",
     proxyAuthPassPlaceholder: "代理密码（留空免密）",
     lanNoAuthWarn: "局域网无认证开放",
+    globalRunningRatio: "运行 {running}/{total}",
+    droppedSinglePill: "{label} 掉线",
+    droppedMultiPill: "{count} 条掉线",
+    droppedPillTip: "点击跳转定位异常掉线隧道",
+    droppedBadge: "掉线",
+    dismissDropBtn: "清除",
+    dismissDropTip: "确认并清除异常掉线状态",
+    stateStandby: "待机",
+    stateConnectingShort: "连接中",
+    stateRunningShort: "运行中",
+    stateDroppedShort: "掉线",
+    stateErrorShort: "异常",
   },
   en: {
     checkUpdateTip: "Check for updates",
@@ -318,6 +330,18 @@ const I18N = {
     proxyAuthUserPlaceholder: "Proxy user (optional)",
     proxyAuthPassPlaceholder: "Proxy password (optional)",
     lanNoAuthWarn: "LAN open without auth",
+    globalRunningRatio: "{running}/{total} Running",
+    droppedSinglePill: "{label} Dropped",
+    droppedMultiPill: "{count} Dropped",
+    droppedPillTip: "Click to locate dropped tunnel",
+    droppedBadge: "Dropped",
+    dismissDropBtn: "Dismiss",
+    dismissDropTip: "Acknowledge and clear dropped state",
+    stateStandby: "Standby",
+    stateConnectingShort: "Connecting",
+    stateRunningShort: "Running",
+    stateDroppedShort: "Dropped",
+    stateErrorShort: "Error",
   },
 };
 
@@ -497,7 +521,7 @@ document.addEventListener("alpine:init", () => {
           this.applyGlobalStatus(gs);
         }
       } catch (err) {
-        console.error("加载初始配置失败:", err);
+        console.error("Failed to load initial config:", err);
       }
     },
 
@@ -604,6 +628,7 @@ document.addEventListener("alpine:init", () => {
         id,
         name: "",
         state: "disconnected",
+        isDropped: false,
         hopCount: 0,
         listenAddr: "",
         listenPort: 0,
@@ -674,6 +699,7 @@ document.addEventListener("alpine:init", () => {
       const id = typeof tunnel === "string" ? tunnel : (tunnel && tunnel.id) || "";
       const st = id ? this.tunnelStatuses[id] : null;
       const state = st ? st.state || "disconnected" : "disconnected";
+      const dropped = !!(st && st.isDropped && state !== "connected" && state !== "connecting");
       const dark = this.isDark;
 
       if (state === "connecting") {
@@ -681,7 +707,7 @@ document.addEventListener("alpine:init", () => {
           ? "bg-amber-400 ring-2 ring-amber-400/25 animate-pulse"
           : "bg-amber-500 ring-2 ring-amber-500/20 animate-pulse";
       }
-      if (state === "error") {
+      if (state === "error" || dropped) {
         return dark
           ? "bg-rose-400 ring-2 ring-rose-400/25"
           : "bg-rose-500 ring-2 ring-rose-500/20";
@@ -693,17 +719,126 @@ document.addEventListener("alpine:init", () => {
       const ms = st ? st.latencyMs : -1;
       if (typeof ms !== "number" || ms < 0 || ms < 100) {
         return dark
-          ? "bg-emerald-400 ring-2 ring-emerald-400/25"
-          : "bg-emerald-500 ring-2 ring-emerald-500/20";
+          ? "bg-emerald-400 ring-2 ring-emerald-400/25 status-breathe"
+          : "bg-emerald-500 ring-2 ring-emerald-500/20 status-breathe";
       }
       if (ms <= 300) {
         return dark
-          ? "bg-amber-400 ring-2 ring-amber-400/25"
-          : "bg-amber-500 ring-2 ring-amber-500/20";
+          ? "bg-amber-400 ring-2 ring-amber-400/25 status-breathe"
+          : "bg-amber-500 ring-2 ring-amber-500/20 status-breathe";
       }
       return dark
-        ? "bg-rose-400 ring-2 ring-rose-400/25"
-        : "bg-rose-500 ring-2 ring-rose-500/20";
+        ? "bg-rose-400 ring-2 ring-rose-400/25 status-breathe"
+        : "bg-rose-500 ring-2 ring-rose-500/20 status-breathe";
+    },
+
+    isTunnelDropped(tunnelOrId) {
+      const id = typeof tunnelOrId === "string" ? tunnelOrId : (tunnelOrId && tunnelOrId.id) || "";
+      const st = id ? this.tunnelStatuses[id] : null;
+      return !!(st && st.isDropped && st.state !== "connected" && st.state !== "connecting");
+    },
+
+    get isActiveDropped() {
+      return this.isTunnelDropped(this.activeTunnel && this.activeTunnel.id);
+    },
+
+    get droppedTunnels() {
+      return (this.config.tunnels || []).filter((t) => this.isTunnelDropped(t.id));
+    },
+
+    get hasHiddenDroppedTunnels() {
+      const activeId = this.activeTunnel && this.activeTunnel.id;
+      return this.droppedTunnels.some((t) => t.id !== activeId);
+    },
+
+    get droppedPillText() {
+      const list = this.droppedTunnels;
+      if (list.length === 0) return "";
+      if (list.length === 1) {
+        const t = list[0];
+        const label = t.listenPort || (t.name || "").trim() || 10808;
+        return this.t("droppedSinglePill", { label });
+      }
+      return this.t("droppedMultiPill", { count: list.length });
+    },
+
+    jumpToDroppedTunnel() {
+      const list = this.droppedTunnels;
+      if (list.length === 0) return;
+      const curIdx = list.findIndex((t) => t.id === this.config.active_id);
+      const target = list[(curIdx + 1) % list.length];
+      if (!target) return;
+      this.tunnelMenuOpen = false;
+      this.selectTunnel(target.id);
+    },
+
+    async acknowledgeActiveDrop() {
+      const tid = this.activeTunnel && this.activeTunnel.id;
+      if (!tid) return;
+      if (window.go && window.go.main && window.go.main.App && window.go.main.App.AcknowledgeTunnelDrop) {
+        try {
+          const snap = await window.go.main.App.AcknowledgeTunnelDrop(tid);
+          if (snap) {
+            this.applyTunnelStatus(snap);
+          }
+          return;
+        } catch (err) {
+          console.error("Failed to acknowledge tunnel drop:", err);
+        }
+      }
+      const prev = this.tunnelStatuses[tid] || this.defaultTunnelStatus(tid);
+      this.applyTunnelStatus({
+        ...prev,
+        state: prev.state === "error" ? "disconnected" : prev.state,
+        isDropped: false,
+        lastError: "",
+        latencyMs: -1,
+        summary: "Disconnected.",
+      });
+    },
+
+    get unifiedStatusText() {
+      if (this.isConnected) {
+        const ms = this.activeStatus.latencyMs;
+        const rtt = typeof ms === "number" && ms >= 0 ? `${ms}ms` : "--ms";
+        return `${this.t("stateRunningShort")} · ${rtt}`;
+      }
+      if (this.isConnecting) {
+        return this.t("stateConnectingShort");
+      }
+      if (this.isActiveDropped) {
+        return this.t("stateDroppedShort");
+      }
+      if (this.isError) {
+        return this.t("stateErrorShort");
+      }
+      return this.t("stateStandby");
+    },
+
+    get unifiedStatusTextClass() {
+      if (this.isError || this.isActiveDropped) {
+        return "text-rose-600 dark:text-rose-300";
+      }
+      if (this.isConnecting) {
+        return "text-amber-600 dark:text-amber-300";
+      }
+      if (this.isConnected) {
+        return this.latencyBadgeClass;
+      }
+      return "text-slate-600 dark:text-slate-300";
+    },
+
+    get footerDetailText() {
+      if (this.statusNotice) return this.statusNotice;
+      const st = this.activeStatus;
+      if (this.isError || this.isActiveDropped) {
+        return st.lastError || st.summary || this.statusBarText;
+      }
+      if (this.isConnected) {
+        if (st.summary) return st.summary;
+        return st.listenAddr || `${this.activeTunnel.listenAddr}:${this.activeTunnel.listenPort || 10808}`;
+      }
+      return this.statusBarText;
     },
 
     isTunnelBusy(id) {
@@ -871,15 +1006,13 @@ document.addEventListener("alpine:init", () => {
       const st = this.activeStatus;
       if (st.lastError) return st.lastError;
       if (st.summary) {
-        if (this.lang === "en") {
-          if (st.summary === "就绪，配置跳板后点击启动代理隧道") return this.t("defaultSummary");
-          if (st.summary === "已断开连接") return this.t("disconnectedSummary");
-        }
+        if (st.summary === "就绪，配置跳板后点击启动代理隧道") return "Ready. Configure hops and start a tunnel.";
+        if (st.summary === "已断开连接") return "Disconnected.";
         return st.summary;
       }
       if (st.logs && st.logs.length > 0) return st.logs[st.logs.length - 1].message;
       if (this.globalLogs.length > 0) return this.globalLogs[this.globalLogs.length - 1].message;
-      return this.t("defaultSummary");
+      return "Ready. Configure hops and start a tunnel.";
     },
 
     showStatusNotice(msg, duration = 3500) {
@@ -1139,7 +1272,7 @@ document.addEventListener("alpine:init", () => {
       try {
         await window.go.main.App.SaveConfig(this.buildPayload());
       } catch (err) {
-        console.error("自动保存失败:", err);
+        console.error("Auto-save failed:", err);
       }
     },
 
@@ -1227,7 +1360,7 @@ document.addEventListener("alpine:init", () => {
 
       for (let i = 0; i <= idx; i++) {
         if (!(hops[i].host || "").trim()) {
-          const msg = this.t("probeMissingHost", { index: i + 1 });
+          const msg = `Hop #${i + 1} host address is required.`;
           this.clearHopProbe(targetHop.id);
           this.hopProbes = {
             ...this.hopProbes,
@@ -1273,7 +1406,7 @@ document.addEventListener("alpine:init", () => {
             [targetHop.id]: { status: "success", latencyMs, errorMsg: "", timer },
           };
         } else {
-          const errorMsg = (res && res.error_msg) || this.t("probeFailedDefault");
+          const errorMsg = (res && res.error_msg) || "Probe failed.";
           this.hopProbes = {
             ...this.hopProbes,
             [targetHop.id]: { status: "error", latencyMs: -1, errorMsg, timer: null },
@@ -1281,7 +1414,7 @@ document.addEventListener("alpine:init", () => {
           this.showStatusNotice(errorMsg, 5000);
         }
       } catch (err) {
-        const errorMsg = String(err || this.t("probeFailedDefault"));
+        const errorMsg = String(err || "Probe failed.");
         this.hopProbes = {
           ...this.hopProbes,
           [targetHop.id]: { status: "error", latencyMs: -1, errorMsg, timer: null },
@@ -1314,7 +1447,7 @@ document.addEventListener("alpine:init", () => {
           this.scheduleSave();
         }
       } catch (err) {
-        console.error("选择私钥文件失败:", err);
+        console.error("Failed to select private key file:", err);
       }
     },
 
@@ -1433,7 +1566,7 @@ document.addEventListener("alpine:init", () => {
           this.hostManagerForm.key_path = path;
         }
       } catch (err) {
-        console.error("选择私钥文件失败:", err);
+        console.error("Failed to select private key file:", err);
       }
     },
 
@@ -1562,7 +1695,7 @@ document.addEventListener("alpine:init", () => {
         }
       }
       await this.persistConfig();
-      this.showStatusNotice(this.t("savedHostDeleted"));
+      this.showStatusNotice("Removed saved node from library.");
     },
 
     async handleFavoriteAction(idx) {
@@ -1570,7 +1703,7 @@ document.addEventListener("alpine:init", () => {
       const hop = this.activeTunnel.hops[idx];
       if (!hop) return;
       if (!(hop.host || "").trim()) {
-        this.showStatusNotice(this.t("fillHostFirst"));
+        this.showStatusNotice("Enter host IP or domain before saving.");
         return;
       }
 
@@ -1618,7 +1751,7 @@ document.addEventListener("alpine:init", () => {
       const hop = this.activeTunnel.hops[this.aliasModalHopIndex];
       if (!hop) return;
       if (!(hop.host || "").trim()) {
-        this.showStatusNotice(this.t("fillHostFirst"));
+        this.showStatusNotice("Enter host IP or domain before saving.");
         return;
       }
 
@@ -1680,11 +1813,11 @@ document.addEventListener("alpine:init", () => {
       await this.persistConfig();
 
       if (isNewlyAdded) {
-        this.showStatusNotice(this.t("savedHostAdded"));
+        this.showStatusNotice("Saved node to library.");
       } else if (syncedCount > 0) {
-        this.showStatusNotice(this.t("savedHostSynced", { count: syncedCount }));
+        this.showStatusNotice(`Synced ${syncedCount} linked hop(s).`);
       } else {
-        this.showStatusNotice(this.t("savedHostUpdated"));
+        this.showStatusNotice("Saved node updated.");
       }
     },
 
@@ -1697,11 +1830,11 @@ document.addEventListener("alpine:init", () => {
       await this.persistConfig();
       try {
         await window.go.main.App.ExportTunnel(this.activeTunnel.id);
-        this.showStatusNotice(this.t("exportSuccess"));
+        this.showStatusNotice("Exported sanitized tunnel config.");
       } catch (err) {
         const msg = String(err || "");
         if (msg.includes("cancelled")) return;
-        this.showStatusNotice(`${this.t("exportFailed")}: ${msg}`, 4500);
+        this.showStatusNotice(`Export failed: ${msg}`, 4500);
       }
     },
 
@@ -1727,11 +1860,13 @@ document.addEventListener("alpine:init", () => {
         }
         const hasPwdAuth = Array.isArray(imported.hops) && imported.hops.some((h) => h.authType !== "key");
         this.showStatusNotice(
-          hasPwdAuth ? this.t("importSuccessClearPwd") : this.t("importSuccess"),
+          hasPwdAuth
+            ? "Tunnel imported (passwords cleared for security; refill before starting)."
+            : "Tunnel imported.",
           5000
         );
       } catch (err) {
-        this.showStatusNotice(`${this.t("importFailed")}: ${err}`, 4500);
+        this.showStatusNotice(`Import failed: ${err}`, 4500);
       }
     },
 
@@ -1811,7 +1946,7 @@ document.addEventListener("alpine:init", () => {
           this.copiedTip = false;
         }, 1600);
       } catch (err) {
-        console.error("复制失败:", err);
+        console.error("Failed to copy endpoint:", err);
       }
     },
 
@@ -1857,11 +1992,11 @@ document.addEventListener("alpine:init", () => {
           this.updateStageText = "";
           this.updateModalOpen = true;
         } else if (manual) {
-          this.showStatusNotice(this.t("alreadyLatest"));
+          this.showStatusNotice("Already on the latest version.");
         }
       } catch (err) {
         if (manual) {
-          this.showStatusNotice(this.t("checkFailed"));
+          this.showStatusNotice("Update check failed. Please try again later.");
         }
       } finally {
         this.updateChecking = false;
@@ -2015,7 +2150,7 @@ document.addEventListener("alpine:init", () => {
           const isMax = await window.go.main.App.ToggleMaximiseWindow();
           this.applyMaximizedState(!!isMax);
         } catch (err) {
-          console.error("切换最大化失败:", err);
+          console.error("Failed to toggle maximize:", err);
         }
         return;
       }

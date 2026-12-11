@@ -77,7 +77,7 @@ func Start(listenAddr string, listenPort int, proto config.ProtocolType, dial Di
 	addr := net.JoinHostPort(listenAddr, strconv.Itoa(listenPort))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("本地监听 %s 失败: %w", addr, err)
+		return nil, fmt.Errorf("listen tcp %s failed: %w", addr, err)
 	}
 	return StartWithListeners([]net.Listener{ln}, proto, dial, onLog)
 }

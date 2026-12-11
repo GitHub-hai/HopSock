@@ -158,7 +158,7 @@ func (c AppConfig) Clone() AppConfig {
 func ConfigDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("解析用户主目录失败: %w", err)
+		return "", fmt.Errorf("failed to resolve home directory: %w", err)
 	}
 	return filepath.Join(home, ".hopsock"), nil
 }
@@ -176,7 +176,7 @@ func ConfigPath() (string, error) {
 func LegacyConfigPath() (string, error) {
 	exePath, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("解析可执行文件路径失败: %w", err)
+		return "", fmt.Errorf("failed to resolve executable path: %w", err)
 	}
 	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
 		exePath = resolved
@@ -549,24 +549,24 @@ func (c *AppConfig) DeleteSavedHost(hostID string) int {
 // ValidateForConnect 在启动隧道前校验所有必填项与端口范围。
 func (t TunnelConfig) ValidateForConnect() error {
 	if t.ListenPort < 1 || t.ListenPort > 65535 {
-		return fmt.Errorf("本地监听端口必须在 1~65535 之间")
+		return fmt.Errorf("local listen port must be between 1 and 65535")
 	}
 	if len(t.Hops) == 0 {
-		return fmt.Errorf("请至少添加 1 个 SSH 跳板节点")
+		return fmt.Errorf("at least 1 SSH hop is required")
 	}
 	for i, h := range t.Hops {
 		idx := i + 1
 		if strings.TrimSpace(h.Host) == "" {
-			return fmt.Errorf("第 #%d 跳的主机 IP / 域名不能为空", idx)
+			return fmt.Errorf("hop #%d host address is required", idx)
 		}
 		if h.Port < 1 || h.Port > 65535 {
-			return fmt.Errorf("第 #%d 跳的 SSH 端口必须在 1~65535 之间", idx)
+			return fmt.Errorf("hop #%d SSH port must be between 1 and 65535", idx)
 		}
 		if strings.TrimSpace(h.Username) == "" {
-			return fmt.Errorf("第 #%d 跳的用户名不能为空", idx)
+			return fmt.Errorf("hop #%d username is required", idx)
 		}
 		if h.AuthType == AuthKey && strings.TrimSpace(h.KeyPath) == "" {
-			return fmt.Errorf("第 #%d 跳已选择私钥认证，请指定私钥文件路径", idx)
+			return fmt.Errorf("hop #%d private key path is required", idx)
 		}
 	}
 	return nil
@@ -592,7 +592,7 @@ func LoadWithMigration(targetPath, legacyPath string) (AppConfig, LoadMeta, erro
 	if err == nil {
 		cfg, upgradedLegacy, parseErr := parseAppOrLegacyConfig(data)
 		if parseErr != nil {
-			return DefaultConfig(), meta, fmt.Errorf("解析配置文件失败: %w", parseErr)
+			return DefaultConfig(), meta, fmt.Errorf("failed to parse config file: %w", parseErr)
 		}
 		meta.MigratedLegacy = upgradedLegacy
 
@@ -608,7 +608,7 @@ func LoadWithMigration(targetPath, legacyPath string) (AppConfig, LoadMeta, erro
 	}
 
 	if !errors.Is(err, os.ErrNotExist) {
-		return DefaultConfig(), meta, fmt.Errorf("读取配置文件失败: %w", err)
+		return DefaultConfig(), meta, fmt.Errorf("failed to read config file: %w", err)
 	}
 
 	// ~/.hopsock/hopsock.json 不存在时，检查旧版二进制同级目录 hopsock.json
@@ -620,7 +620,7 @@ func LoadWithMigration(targetPath, legacyPath string) (AppConfig, LoadMeta, erro
 				hasPlaintext, warnings := decryptConfigSecrets(&cfg)
 				meta.Warnings = warnings
 				if saveErr := SaveToFile(targetPath, cfg); saveErr != nil {
-					return cfg, meta, fmt.Errorf("迁移旧版配置保存失败: %w", saveErr)
+					return cfg, meta, fmt.Errorf("failed to save migrated legacy config: %w", saveErr)
 				}
 				if hasPlaintext {
 					meta.EncryptedUpgraded = true
@@ -632,7 +632,7 @@ func LoadWithMigration(targetPath, legacyPath string) (AppConfig, LoadMeta, erro
 
 	def := DefaultConfig()
 	if saveErr := SaveToFile(targetPath, def); saveErr != nil {
-		return def, meta, fmt.Errorf("初始化默认配置文件失败: %w", saveErr)
+		return def, meta, fmt.Errorf("failed to initialize default config file: %w", saveErr)
 	}
 	return def, meta, nil
 }
@@ -832,12 +832,12 @@ func SaveToFile(path string, cfg AppConfig) error {
 	toSave := cfg.Clone()
 	toSave.Normalize()
 	if err := encryptConfigSecrets(&toSave); err != nil {
-		return fmt.Errorf("加密敏感凭据失败: %w", err)
+		return fmt.Errorf("failed to encrypt credentials: %w", err)
 	}
 
 	data, err := json.MarshalIndent(toSave, "", "  ")
 	if err != nil {
-		return fmt.Errorf("序列化配置失败: %w", err)
+		return fmt.Errorf("failed to marshal config: %w", err)
 	}
 	data = append(data, '\n')
 
@@ -846,12 +846,12 @@ func SaveToFile(path string, cfg AppConfig) error {
 
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("创建配置目录失败: %w", err)
+		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 
 	tmpFile, err := os.CreateTemp(dir, "hopsock-*.tmp")
 	if err != nil {
-		return fmt.Errorf("创建临时配置文件失败: %w", err)
+		return fmt.Errorf("failed to create temp config file: %w", err)
 	}
 	tmpPath := tmpFile.Name()
 	cleanupTmp := true
@@ -864,17 +864,17 @@ func SaveToFile(path string, cfg AppConfig) error {
 	_ = tmpFile.Chmod(0o600)
 	if _, err := tmpFile.Write(data); err != nil {
 		_ = tmpFile.Close()
-		return fmt.Errorf("写入临时配置文件失败: %w", err)
+		return fmt.Errorf("failed to write temp config file: %w", err)
 	}
 	if err := tmpFile.Sync(); err != nil {
 		_ = tmpFile.Close()
-		return fmt.Errorf("刷新临时配置文件失败: %w", err)
+		return fmt.Errorf("failed to sync temp config file: %w", err)
 	}
 	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("关闭临时配置文件失败: %w", err)
+		return fmt.Errorf("failed to close temp config file: %w", err)
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("替换配置文件失败: %w", err)
+		return fmt.Errorf("failed to replace config file: %w", err)
 	}
 	cleanupTmp = false
 	return nil

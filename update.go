@@ -87,17 +87,17 @@ func cleanupOldUpdateFilesInDir(dir string) {
 func parseGitHubRepo(repoURL string) (owner, repo string, err error) {
 	u, err := url.Parse(strings.TrimSpace(repoURL))
 	if err != nil {
-		return "", "", fmt.Errorf("解析仓库地址失败: %w", err)
+		return "", "", fmt.Errorf("failed to parse repository URL: %w", err)
 	}
 	trimmed := strings.Trim(u.Path, "/")
 	parts := strings.Split(trimmed, "/")
 	if len(parts) < 2 {
-		return "", "", fmt.Errorf("无效的 GitHub 仓库路径: %q", repoURL)
+		return "", "", fmt.Errorf("invalid GitHub repository path: %q", repoURL)
 	}
 	owner = strings.TrimSpace(parts[0])
 	repo = strings.TrimSuffix(strings.TrimSpace(parts[1]), ".git")
 	if owner == "" || repo == "" {
-		return "", "", fmt.Errorf("无法识别 GitHub owner/repo: %q", repoURL)
+		return "", "", fmt.Errorf("unable to identify GitHub owner/repo: %q", repoURL)
 	}
 	return owner, repo, nil
 }
@@ -264,13 +264,13 @@ func (a *App) CheckUpdate() (*UpdateInfo, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		a.appendGlobalLog("warn", fmt.Sprintf("Update check failed: GitHub API returned HTTP %d", resp.StatusCode))
-		return nil, fmt.Errorf("GitHub API 返回异常状态码: %d", resp.StatusCode)
+		return nil, fmt.Errorf("GitHub API returned HTTP %d", resp.StatusCode)
 	}
 
 	var rel githubRelease
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2*1024*1024)).Decode(&rel); err != nil {
 		a.appendGlobalLog("warn", "Update check failed: invalid release response: "+err.Error())
-		return nil, fmt.Errorf("解析 GitHub Release 响应失败: %w", err)
+		return nil, fmt.Errorf("failed to parse GitHub Release response: %w", err)
 	}
 
 	htmlURL := validateReleaseHTMLURL(rel.HTMLURL, RepoURL)
@@ -344,7 +344,7 @@ func validateReleaseHTMLURL(rawURL, repoURL string) string {
 func validateUpdateDownloadURL(rawURL string) error {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return fmt.Errorf("无效的下载地址: %w", err)
+		return fmt.Errorf("invalid download URL: %w", err)
 	}
 	host := strings.ToLower(u.Hostname())
 	switch strings.ToLower(u.Scheme) {
@@ -355,14 +355,14 @@ func validateUpdateDownloadURL(rawURL string) error {
 		if allowLoopbackUpdateForTest && isLoopbackHost(host) {
 			return nil
 		}
-		return fmt.Errorf("不受信任的更新下载域名: %s", host)
+		return fmt.Errorf("untrusted update download host: %s", host)
 	case "http":
 		if allowLoopbackUpdateForTest && isLoopbackHost(host) {
 			return nil
 		}
-		return errors.New("出于安全要求，仅允许 HTTPS 下载地址")
+		return errors.New("only HTTPS download URLs are permitted")
 	default:
-		return fmt.Errorf("不支持的下载地址协议: %s", u.Scheme)
+		return fmt.Errorf("unsupported download URL scheme: %s", u.Scheme)
 	}
 }
 
@@ -400,12 +400,12 @@ func parseSHA256Sums(data []byte, assetName string) (string, error) {
 			return hashHex, nil
 		}
 	}
-	return "", fmt.Errorf("未在 SHA256SUMS.txt 中找到 %s 的校验值", assetName)
+	return "", fmt.Errorf("checksum entry for %s not found in SHA256SUMS.txt", assetName)
 }
 
 func (a *App) fetchExpectedSHA256(checksumURL, assetName string) (string, error) {
 	if strings.TrimSpace(checksumURL) == "" {
-		return "", errors.New("当前版本未提供 SHA256SUMS.txt 校验文件，已阻止自动更新（请前往 GitHub Release 手动下载）")
+		return "", errors.New("SHA256SUMS.txt is missing for this release; auto-update aborted")
 	}
 	if err := validateUpdateDownloadURL(checksumURL); err != nil {
 		return "", err
@@ -419,16 +419,16 @@ func (a *App) fetchExpectedSHA256(checksumURL, assetName string) (string, error)
 	client := newUpdateHTTPClient(15 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("获取 SHA256SUMS.txt 失败: %w", err)
+		return "", fmt.Errorf("failed to fetch SHA256SUMS.txt: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("获取 SHA256SUMS.txt 失败，状态码: %d", resp.StatusCode)
+		return "", fmt.Errorf("failed to fetch SHA256SUMS.txt (HTTP %d)", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 	if err != nil {
-		return "", fmt.Errorf("读取 SHA256SUMS.txt 失败: %w", err)
+		return "", fmt.Errorf("failed to read SHA256SUMS.txt: %w", err)
 	}
 	return parseSHA256Sums(body, assetName)
 }
@@ -436,17 +436,17 @@ func (a *App) fetchExpectedSHA256(checksumURL, assetName string) (string, error)
 func verifyFileSHA256(path, expectedHex string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("打开更新文件校验失败: %w", err)
+		return fmt.Errorf("failed to open update file for checksum: %w", err)
 	}
 	defer f.Close()
 
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return fmt.Errorf("计算 SHA-256 失败: %w", err)
+		return fmt.Errorf("failed to compute SHA-256: %w", err)
 	}
 	actual := strings.ToLower(hex.EncodeToString(h.Sum(nil)))
 	if subtle.ConstantTimeCompare([]byte(actual), []byte(strings.ToLower(expectedHex))) != 1 {
-		return errors.New("更新文件 SHA-256 完整性校验失败，已中止安装")
+		return errors.New("update file SHA-256 verification failed; aborted")
 	}
 	return nil
 }
@@ -454,7 +454,7 @@ func verifyFileSHA256(path, expectedHex string) error {
 // ApplyUpdate 下载并应用新版本（Windows/Linux 验证 SHA-256 后自动替换并重启，macOS 打开 Release 页面）。
 func (a *App) ApplyUpdate(_ string) error {
 	if !a.updating.CompareAndSwap(false, true) {
-		return errors.New("正在执行更新，请勿重复操作")
+		return errors.New("update already in progress")
 	}
 	defer a.updating.Store(false)
 
@@ -491,7 +491,7 @@ func (a *App) ApplyUpdate(_ string) error {
 
 	exePath, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("获取当前程序路径失败: %w", err)
+		return fmt.Errorf("failed to resolve executable path: %w", err)
 	}
 	exeDir := filepath.Dir(exePath)
 
@@ -518,7 +518,7 @@ func (a *App) ApplyUpdate(_ string) error {
 		a.emitUpdateProgress(UpdateProgress{
 			Percent: 100,
 			Stage:   "extracting",
-			Message: "正在解压更新包...",
+			Message: "Extracting update package...",
 		})
 		extractedPath, err := extractBinaryFromTarGz(downloadedPath, exeDir)
 		_ = os.Remove(downloadedPath)
@@ -527,7 +527,7 @@ func (a *App) ApplyUpdate(_ string) error {
 		}
 		if err := os.Chmod(extractedPath, 0o755); err != nil {
 			_ = os.Remove(extractedPath)
-			return fmt.Errorf("设置更新文件权限失败: %w", err)
+			return fmt.Errorf("failed to chmod update binary: %w", err)
 		}
 		stagedPath = extractedPath
 	default:
@@ -541,7 +541,7 @@ func (a *App) ApplyUpdate(_ string) error {
 	a.emitUpdateProgress(UpdateProgress{
 		Percent: 100,
 		Stage:   "installing",
-		Message: "正在替换程序...",
+		Message: "Installing update...",
 	})
 
 	oldPath := exePath + ".old"
@@ -549,13 +549,13 @@ func (a *App) ApplyUpdate(_ string) error {
 
 	if err := os.Rename(exePath, oldPath); err != nil {
 		_ = os.Remove(stagedPath)
-		return fmt.Errorf("备份旧版本程序失败: %w", err)
+		return fmt.Errorf("failed to backup current binary: %w", err)
 	}
 
 	if err := os.Rename(stagedPath, exePath); err != nil {
 		_ = os.Rename(oldPath, exePath)
 		_ = os.Remove(stagedPath)
-		return fmt.Errorf("替换新版本程序失败: %w", err)
+		return fmt.Errorf("failed to replace binary: %w", err)
 	}
 
 	if goruntime.GOOS == "linux" {
@@ -570,7 +570,7 @@ func (a *App) ApplyUpdate(_ string) error {
 	a.emitUpdateProgress(UpdateProgress{
 		Percent: 100,
 		Stage:   "restarting",
-		Message: "更新完成，正在重启...",
+		Message: "Update complete, restarting...",
 	})
 
 	cmd := exec.Command(exePath)
@@ -578,7 +578,7 @@ func (a *App) ApplyUpdate(_ string) error {
 	if err := cmd.Start(); err != nil {
 		_ = os.Rename(exePath, stagedPath)
 		_ = os.Rename(oldPath, exePath)
-		return fmt.Errorf("启动新版本失败: %w", err)
+		return fmt.Errorf("failed to start updated binary: %w", err)
 	}
 
 	a.isQuitting.Store(true)
@@ -599,17 +599,17 @@ func (a *App) downloadUpdateFile(downloadURL, targetDir string) (string, error) 
 	client := newUpdateHTTPClient(10 * time.Minute)
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("下载更新失败: %w", err)
+		return "", fmt.Errorf("update download failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("下载更新失败，服务器返回状态码: %d", resp.StatusCode)
+		return "", fmt.Errorf("update download failed (HTTP %d)", resp.StatusCode)
 	}
 
 	tmpFile, err := os.CreateTemp(targetDir, "hopsock-update-*.tmp")
 	if err != nil {
-		return "", fmt.Errorf("创建临时更新文件失败: %w", err)
+		return "", fmt.Errorf("failed to create temp update file: %w", err)
 	}
 	tmpPath := tmpFile.Name()
 
@@ -631,7 +631,7 @@ func (a *App) downloadUpdateFile(downloadURL, targetDir string) (string, error) 
 		Downloaded: 0,
 		Total:      total,
 		Stage:      "downloading",
-		Message:    "正在下载更新...",
+		Message:    "Downloading update...",
 	})
 
 	buf := make([]byte, 32*1024)
@@ -639,7 +639,7 @@ func (a *App) downloadUpdateFile(downloadURL, targetDir string) (string, error) 
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			if _, writeErr := tmpFile.Write(buf[:n]); writeErr != nil {
-				return "", fmt.Errorf("写入临时更新文件失败: %w", writeErr)
+				return "", fmt.Errorf("failed to write temp update file: %w", writeErr)
 			}
 			downloaded += int64(n)
 
@@ -659,7 +659,7 @@ func (a *App) downloadUpdateFile(downloadURL, targetDir string) (string, error) 
 					Downloaded: downloaded,
 					Total:      total,
 					Stage:      "downloading",
-					Message:    "正在下载更新...",
+					Message:    "Downloading update...",
 				})
 			}
 		}
@@ -667,16 +667,16 @@ func (a *App) downloadUpdateFile(downloadURL, targetDir string) (string, error) 
 			break
 		}
 		if readErr != nil {
-			return "", fmt.Errorf("读取更新数据流失败: %w", readErr)
+			return "", fmt.Errorf("failed to read update stream: %w", readErr)
 		}
 	}
 
 	if downloaded == 0 {
-		return "", errors.New("下载的更新文件为空")
+		return "", errors.New("downloaded update file is empty")
 	}
 
 	if err := tmpFile.Close(); err != nil {
-		return "", fmt.Errorf("保存临时更新文件失败: %w", err)
+		return "", fmt.Errorf("failed to save temp update file: %w", err)
 	}
 
 	a.emitUpdateProgress(UpdateProgress{
@@ -684,7 +684,7 @@ func (a *App) downloadUpdateFile(downloadURL, targetDir string) (string, error) 
 		Downloaded: downloaded,
 		Total:      total,
 		Stage:      "downloading",
-		Message:    "下载完成",
+		Message:    "Download complete",
 	})
 
 	cleanupTmp = false
@@ -694,16 +694,16 @@ func (a *App) downloadUpdateFile(downloadURL, targetDir string) (string, error) 
 func verifyWindowsPEHeader(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("校验更新文件失败: %w", err)
+		return fmt.Errorf("failed to verify update file: %w", err)
 	}
 	defer f.Close()
 
 	var magic [2]byte
 	if _, err := io.ReadFull(f, magic[:]); err != nil {
-		return errors.New("更新文件格式无效")
+		return errors.New("invalid update file format")
 	}
 	if !bytes.Equal(magic[:], []byte{'M', 'Z'}) {
-		return errors.New("下载的文件不是有效的 Windows 可执行文件")
+		return errors.New("downloaded file is not a valid Windows executable")
 	}
 	return nil
 }
@@ -711,13 +711,13 @@ func verifyWindowsPEHeader(path string) error {
 func extractBinaryFromTarGz(archivePath, targetDir string) (string, error) {
 	f, err := os.Open(archivePath)
 	if err != nil {
-		return "", fmt.Errorf("打开更新压缩包失败: %w", err)
+		return "", fmt.Errorf("failed to open update archive: %w", err)
 	}
 	defer f.Close()
 
 	gzr, err := gzip.NewReader(f)
 	if err != nil {
-		return "", fmt.Errorf("解析 gzip 压缩包失败: %w", err)
+		return "", fmt.Errorf("failed to parse gzip archive: %w", err)
 	}
 	defer gzr.Close()
 
@@ -728,7 +728,7 @@ func extractBinaryFromTarGz(archivePath, targetDir string) (string, error) {
 			break
 		}
 		if err != nil {
-			return "", fmt.Errorf("读取 tar 更新包失败: %w", err)
+			return "", fmt.Errorf("failed to read tar archive: %w", err)
 		}
 		if hdr.Typeflag != tar.TypeReg {
 			continue
@@ -740,7 +740,7 @@ func extractBinaryFromTarGz(archivePath, targetDir string) (string, error) {
 
 		outFile, err := os.CreateTemp(targetDir, "hopsock-bin-*.tmp")
 		if err != nil {
-			return "", fmt.Errorf("创建解压临时文件失败: %w", err)
+			return "", fmt.Errorf("failed to create temp extraction file: %w", err)
 		}
 		outPath := outFile.Name()
 
@@ -750,15 +750,15 @@ func extractBinaryFromTarGz(archivePath, targetDir string) (string, error) {
 		if copyErr != nil || closeErr != nil || written == 0 || written > maxBinarySize {
 			_ = os.Remove(outPath)
 			if copyErr != nil {
-				return "", fmt.Errorf("解压更新二进制失败: %w", copyErr)
+				return "", fmt.Errorf("failed to extract update binary: %w", copyErr)
 			}
 			if closeErr != nil {
-				return "", fmt.Errorf("保存解压二进制失败: %w", closeErr)
+				return "", fmt.Errorf("failed to save extracted binary: %w", closeErr)
 			}
-			return "", errors.New("解压的更新文件大小异常")
+			return "", errors.New("extracted update file size is invalid")
 		}
 		return outPath, nil
 	}
 
-	return "", errors.New("更新包中未找到有效可执行文件")
+	return "", errors.New("no valid executable found in update archive")
 }

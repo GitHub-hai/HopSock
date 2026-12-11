@@ -196,12 +196,23 @@ body {
   animation: amber-pulse 1.1s ease-in-out infinite;
 }
 
+/* 运行中信号灯平滑呼吸（仅透明度，无霓虹光晕） */
+@keyframes status-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.48; }
+}
+
+.status-breathe {
+  animation: status-breathe 2.2s ease-in-out infinite;
+}
+
 [x-cloak] {
   display: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .amber-pulse,
+  .status-breathe,
   .animate-pulse,
   .animate-spin {
     animation: none !important;

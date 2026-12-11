@@ -44,6 +44,7 @@ type TunnelStatus struct {
 	ID         string            `json:"id"`
 	Name       string            `json:"name"`
 	State      ConnState         `json:"state"`
+	IsDropped  bool              `json:"isDropped"`
 	HopCount   int               `json:"hopCount"`
 	ListenAddr string            `json:"listenAddr"`
 	ListenPort int               `json:"listenPort"`
@@ -76,6 +77,7 @@ type TunnelInstance struct {
 	id           string
 	name         string
 	state        ConnState
+	isDropped    bool
 	hopCount     int
 	listenAddr   string
 	listenPort   int
@@ -100,7 +102,7 @@ func newTunnelInstance(t config.TunnelConfig) *TunnelInstance {
 		listenPort: t.ListenPort,
 		protocol:   string(t.Protocol),
 		latencyMs:  -1,
-		summary:    "就绪，配置跳板后点击启动代理隧道",
+		summary:    "Ready. Configure hops and start a tunnel.",
 	}
 }
 
@@ -118,6 +120,7 @@ func (inst *TunnelInstance) snapshotLocked() TunnelStatus {
 		ID:         inst.id,
 		Name:       inst.name,
 		State:      inst.state,
+		IsDropped:  inst.isDropped,
 		HopCount:   inst.hopCount,
 		ListenAddr: inst.listenAddr,
 		ListenPort: inst.listenPort,
@@ -465,7 +468,7 @@ func (a *App) ClearTunnelLogs(tunnelID string) TunnelStatus {
 // SelectPrivateKeyFile 弹出系统原生文件选择对话框选择私钥文件。
 func (a *App) SelectPrivateKeyFile() (string, error) {
 	if a.ctx == nil {
-		return "", errors.New("应用上下文未就绪")
+		return "", errors.New("application context is not ready")
 	}
 	defaultDir := ""
 	if home, err := os.UserHomeDir(); err == nil {
@@ -477,8 +480,12 @@ func (a *App) SelectPrivateKeyFile() (string, error) {
 		}
 	}
 
+	title := "选择 SSH 私钥文件"
+	if a.currentLanguage() == config.LangEN {
+		title = "Select SSH Private Key"
+	}
 	selected, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title:            "选择 SSH 私钥文件",
+		Title:            title,
 		DefaultDirectory: defaultDir,
 	})
 	if err != nil {
@@ -490,14 +497,14 @@ func (a *App) SelectPrivateKeyFile() (string, error) {
 // ExportTunnel 将指定隧道脱敏（清空 password/passphrase，剥离内部 ID）后导出为独立 JSON 文件。
 func (a *App) ExportTunnel(tunnelID string) error {
 	if a.ctx == nil {
-		return errors.New("应用上下文未就绪")
+		return errors.New("application context is not ready")
 	}
 
 	a.mu.Lock()
 	target, ok := a.cfg.FindTunnel(tunnelID)
 	a.mu.Unlock()
 	if !ok {
-		return fmt.Errorf("未找到 ID 为 %q 的隧道配置", tunnelID)
+		return fmt.Errorf("tunnel %q not found", tunnelID)
 	}
 
 	payload, err := config.BuildExportPayload(target)
@@ -505,9 +512,13 @@ func (a *App) ExportTunnel(tunnelID string) error {
 		return err
 	}
 
+	title := "导出隧道配置（已自动脱敏）"
+	if a.currentLanguage() == config.LangEN {
+		title = "Export Tunnel Config (Sanitized)"
+	}
 	defaultName := fmt.Sprintf("hopsock-%d.json", target.ListenPort)
 	savePath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		Title:           "导出隧道配置（已自动脱敏）",
+		Title:           title,
 		DefaultFilename: defaultName,
 		Filters: []runtime.FileFilter{
 			{DisplayName: "HopSock Config (*.json)", Pattern: "*.json"},
@@ -521,7 +532,7 @@ func (a *App) ExportTunnel(tunnelID string) error {
 	}
 
 	if err := os.WriteFile(savePath, payload, 0o600); err != nil {
-		return fmt.Errorf("写入导出文件失败: %w", err)
+		return fmt.Errorf("failed to write export file: %w", err)
 	}
 	a.appendGlobalLog("info", fmt.Sprintf("Exported sanitized tunnel config to %s", savePath))
 	return nil
@@ -530,11 +541,15 @@ func (a *App) ExportTunnel(tunnelID string) error {
 // ImportTunnel 从本地 JSON 文件导入单条隧道配置（二次强制清空密码），追加并激活后自动持久化。
 func (a *App) ImportTunnel() (*config.TunnelConfig, error) {
 	if a.ctx == nil {
-		return nil, errors.New("应用上下文未就绪")
+		return nil, errors.New("application context is not ready")
 	}
 
+	title := "导入 HopSock 隧道配置"
+	if a.currentLanguage() == config.LangEN {
+		title = "Import HopSock Tunnel Config"
+	}
 	openPath, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "导入 HopSock 隧道配置",
+		Title: title,
 		Filters: []runtime.FileFilter{
 			{DisplayName: "HopSock Config (*.json)", Pattern: "*.json"},
 		},
@@ -548,15 +563,15 @@ func (a *App) ImportTunnel() (*config.TunnelConfig, error) {
 
 	info, err := os.Stat(openPath)
 	if err != nil {
-		return nil, fmt.Errorf("读取文件信息失败: %w", err)
+		return nil, fmt.Errorf("failed to stat file: %w", err)
 	}
 	if info.Size() > 1<<20 {
-		return nil, errors.New("导入文件过大（超过 1MB）")
+		return nil, errors.New("import file exceeds 1MB limit")
 	}
 
 	data, err := os.ReadFile(openPath)
 	if err != nil {
-		return nil, fmt.Errorf("读取导入文件失败: %w", err)
+		return nil, fmt.Errorf("failed to read import file: %w", err)
 	}
 
 	imported, _, err := config.ParseImportPayload(data)
@@ -599,7 +614,7 @@ func (a *App) ConnectTunnel(tunnelID string, cfg config.AppConfig) (TunnelStatus
 
 	target, ok := cfg.FindTunnel(tunnelID)
 	if !ok {
-		err := fmt.Errorf("未找到 ID 为 %q 的隧道配置", tunnelID)
+		err := fmt.Errorf("tunnel %q not found", tunnelID)
 		return TunnelStatus{ID: tunnelID, State: StateError, LastError: err.Error(), Summary: err.Error(), LatencyMs: -1}, err
 	}
 	return a.connectSingleTunnel(target)
@@ -642,10 +657,15 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	inst := a.getOrCreateInstance(target)
 	displayName := tunnelDisplayName(target)
 
+	inst.mu.Lock()
+	wasDropped := inst.isDropped
+	inst.mu.Unlock()
+
 	if err := target.ValidateForConnect(); err != nil {
 		inst.mu.Lock()
 		inst.name = target.Name
 		inst.state = StateError
+		inst.isDropped = wasDropped
 		inst.lastError = err.Error()
 		inst.summary = err.Error()
 		inst.latencyMs = -1
@@ -680,6 +700,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 		inst.mu.Lock()
 		inst.name = target.Name
 		inst.state = StateError
+		inst.isDropped = wasDropped
 		inst.hopCount = 0
 		inst.listenPort = target.ListenPort
 		inst.listenAddr = net.JoinHostPort(target.ListenAddr, strconv.Itoa(target.ListenPort))
@@ -721,6 +742,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	inst.listeners = listeners
 	inst.bindReport = &report
 	inst.state = StateConnecting
+	inst.isDropped = false
 	inst.hopCount = len(target.Hops)
 	inst.listenPort = target.ListenPort
 	if len(report.Succeeded) > 0 && (target.ListenAddr != "0.0.0.0" || report.Status == "partial") {
@@ -731,7 +753,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	inst.protocol = string(target.Protocol)
 	inst.lastError = ""
 	inst.latencyMs = -1
-	inst.summary = fmt.Sprintf("正在建立 %d 级 SSH 跳板链路...", len(target.Hops))
+	inst.summary = fmt.Sprintf("Dialing %d-hop SSH chain...", len(target.Hops))
 	connectingSnap := inst.snapshotLocked()
 	inst.mu.Unlock()
 
@@ -767,9 +789,10 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 			snap := inst.snapshotLocked()
 			inst.mu.Unlock()
 			proxy.CloseListeners(toClose)
-			return snap, errors.New("连接已取消")
+			return snap, errors.New("connection canceled")
 		}
 		inst.state = StateError
+		inst.isDropped = wasDropped
 		inst.hopCount = 0
 		inst.lastError = err.Error()
 		inst.summary = err.Error()
@@ -793,7 +816,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 		inst.mu.Unlock()
 		proxy.CloseListeners(toClose)
 		chain.Close()
-		return snap, errors.New("连接已取消")
+		return snap, errors.New("connection canceled")
 	}
 	activeListeners := inst.listeners
 	inst.mu.Unlock()
@@ -816,6 +839,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 		inst.listeners = nil
 		inst.cancelDial = nil
 		inst.state = StateError
+		inst.isDropped = wasDropped
 		inst.hopCount = 0
 		inst.lastError = err.Error()
 		inst.summary = err.Error()
@@ -843,6 +867,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	inst.proxySrv = srv
 	inst.listeners = activeListeners
 	inst.state = StateConnected
+	inst.isDropped = false
 	inst.hopCount = chain.HopCount()
 	if report.Status == "partial" && len(report.Succeeded) > 0 {
 		inst.listenAddr = report.Succeeded[0]
@@ -857,9 +882,9 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	inst.protocol = string(target.Protocol)
 	inst.lastError = ""
 	if report.Status == "partial" {
-		inst.summary = fmt.Sprintf("部分网卡运行中 · %d 跳隧道 · %d 成功 / %d 失败", inst.hopCount, len(report.Succeeded), len(report.Failed))
+		inst.summary = fmt.Sprintf("Partially bound (%d/%d) · %d hop(s) · %s", len(report.Succeeded), len(report.Succeeded)+len(report.Failed), inst.hopCount, inst.listenAddr)
 	} else {
-		inst.summary = fmt.Sprintf("代理运行中 · %d 跳隧道 · %s", inst.hopCount, inst.listenAddr)
+		inst.summary = fmt.Sprintf("Listening on %s (%s, %d hop(s))", inst.listenAddr, inst.protocol, inst.hopCount)
 	}
 	inst.bindReport = &report
 	listenAddrSnap := inst.listenAddr
@@ -897,7 +922,7 @@ func (a *App) PingTunnel(tunnelID string) (int64, error) {
 	inst := a.instances[tunnelID]
 	a.mu.Unlock()
 	if inst == nil {
-		return -1, errors.New("隧道未连接")
+		return -1, errors.New("tunnel is not connected")
 	}
 
 	inst.mu.Lock()
@@ -907,7 +932,7 @@ func (a *App) PingTunnel(tunnelID string) (int64, error) {
 	inst.mu.Unlock()
 
 	if !connected || chain == nil {
-		return -1, errors.New("隧道未连接")
+		return -1, errors.New("tunnel is not connected")
 	}
 
 	rttMs, err := chain.Ping(context.Background())
@@ -925,7 +950,7 @@ func (a *App) TestHopConnectivity(hops []config.HopConfig, targetIndex int) (*Pr
 		return &ProbeResult{
 			Success:   false,
 			LatencyMs: -1,
-			ErrorMsg:  "无效的跳板索引",
+			ErrorMsg:  "Invalid hop index",
 		}, nil
 	}
 
@@ -970,7 +995,7 @@ func (a *App) TestHopConnectivity(hops []config.HopConfig, targetIndex int) (*Pr
 		}, nil
 	}
 
-	okLogMsg := fmt.Sprintf("[INFO] Probe hop #%d (%s) succeeded: %dms", targetIndex+1, probeAddr, latencyMs)
+	okLogMsg := fmt.Sprintf("[INFO] Probe hop #%d (%s) OK (%dms)", targetIndex+1, probeAddr, latencyMs)
 	if activeInst != nil {
 		a.appendTunnelLog(activeInst, "success", okLogMsg)
 	} else {
@@ -1018,7 +1043,7 @@ func (a *App) DisconnectTunnel(tunnelID string) TunnelStatus {
 	inst := a.instances[tunnelID]
 	a.mu.Unlock()
 	if inst == nil {
-		return TunnelStatus{ID: tunnelID, State: StateDisconnected, Summary: "已断开连接", LatencyMs: -1}
+		return TunnelStatus{ID: tunnelID, State: StateDisconnected, Summary: "Disconnected.", LatencyMs: -1}
 	}
 
 	inst.mu.Lock()
@@ -1030,11 +1055,12 @@ func (a *App) DisconnectTunnel(tunnelID string) TunnelStatus {
 
 	inst.mu.Lock()
 	inst.state = StateDisconnected
+	inst.isDropped = false
 	inst.hopCount = 0
 	inst.lastError = ""
 	inst.latencyMs = -1
 	inst.bindReport = nil
-	inst.summary = "已断开连接"
+	inst.summary = "Disconnected."
 	snap := inst.snapshotLocked()
 	inst.mu.Unlock()
 
@@ -1045,6 +1071,31 @@ func (a *App) DisconnectTunnel(tunnelID string) TunnelStatus {
 		}
 		a.appendTunnelLog(inst, "info", fmt.Sprintf("Tunnel [%s] disconnected cleanly", name))
 	}
+	a.emitTunnelStatus(snap)
+	a.emitGlobalStatus()
+	return snap
+}
+
+// AcknowledgeTunnelDrop 手动确认并清除指定隧道的异常掉线标记，恢复为常规待机状态。
+func (a *App) AcknowledgeTunnelDrop(tunnelID string) TunnelStatus {
+	a.mu.Lock()
+	inst := a.instances[tunnelID]
+	a.mu.Unlock()
+	if inst == nil {
+		return TunnelStatus{ID: tunnelID, State: StateDisconnected, Summary: "Disconnected.", LatencyMs: -1}
+	}
+
+	inst.mu.Lock()
+	inst.isDropped = false
+	if inst.state == StateError {
+		inst.state = StateDisconnected
+		inst.lastError = ""
+		inst.latencyMs = -1
+		inst.summary = "Disconnected."
+	}
+	snap := inst.snapshotLocked()
+	inst.mu.Unlock()
+
 	a.emitTunnelStatus(snap)
 	a.emitGlobalStatus()
 	return snap
@@ -1142,9 +1193,10 @@ func (a *App) handleUnexpectedDisconnect(inst *TunnelInstance, token uint64, hop
 	inst.listeners = nil
 	inst.chain = nil
 	inst.state = StateError
+	inst.isDropped = true
 	inst.hopCount = 0
 	inst.latencyMs = -1
-	msg := fmt.Sprintf("第 #%d 跳异常断开: %v", hopIdx, err)
+	msg := fmt.Sprintf("Hop #%d disconnected unexpectedly: %v", hopIdx, err)
 	inst.lastError = msg
 	inst.summary = msg
 	snap := inst.snapshotLocked()
@@ -1158,7 +1210,7 @@ func (a *App) handleUnexpectedDisconnect(inst *TunnelInstance, token uint64, hop
 		chain.Close()
 	}
 
-	a.appendTunnelLog(inst, "error", fmt.Sprintf("Hop #%d disconnected unexpectedly: %v", hopIdx, err))
+	a.appendTunnelLog(inst, "error", msg)
 	a.emitTunnelStatus(snap)
 	a.emitGlobalStatus()
 }

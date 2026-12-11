@@ -32,15 +32,15 @@ func DefaultLockPath() (string, error) {
 // Acquire 尝试获取非阻塞排他文件锁；若已有实例持有该锁则返回 ErrAlreadyRunning。
 func Acquire(lockPath string) (*Lock, error) {
 	if lockPath == "" {
-		return nil, errors.New("锁文件路径不能为空")
+		return nil, errors.New("lock file path cannot be empty")
 	}
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
-		return nil, fmt.Errorf("创建锁文件目录失败: %w", err)
+		return nil, fmt.Errorf("failed to create lock directory: %w", err)
 	}
 
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("打开锁文件失败: %w", err)
+		return nil, fmt.Errorf("failed to open lock file: %w", err)
 	}
 
 	if err := tryLockFile(f); err != nil {

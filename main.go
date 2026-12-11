@@ -77,6 +77,6 @@ func runApp(app *App) {
 		},
 	})
 	if err != nil {
-		println("HopSock 启动失败:", err.Error())
+		println("HopSock startup failed:", err.Error())
 	}
 }

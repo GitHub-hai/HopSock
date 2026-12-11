@@ -224,7 +224,7 @@ func TestTunnelValidateForConnect(t *testing.T) {
 	tun.Hops[0].Host = "example.com"
 	tun.Hops[0].AuthType = AuthKey
 	tun.Hops[0].KeyPath = ""
-	if err := tun.ValidateForConnect(); err == nil || !strings.Contains(err.Error(), "私钥") {
+	if err := tun.ValidateForConnect(); err == nil || !strings.Contains(strings.ToLower(err.Error()), "private key") {
 		t.Fatalf("expected key path validation error, got: %v", err)
 	}
 }
