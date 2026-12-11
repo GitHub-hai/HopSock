@@ -28,7 +28,8 @@ A lightweight desktop multi-hop SSH proxy tool built with **Go + Wails v2**, pur
   - Create and run multiple isolated tunnels simultaneously, each with its own listen address (`127.0.0.1` localhost-only or `0.0.0.0` LAN-exposed), local port, and proxy protocol.
   - Supports `Mixed` (auto-detects HTTP / SOCKS5 / SOCKS4 on a single port), `SOCKS5`, `HTTP / HTTPS CONNECT`, and `SOCKS4 / 4a`.
   - Horizontal wheel-scrollable tab bar, quick dropdown with **drag-to-reorder**, and independent start/stop controls; binds local ports before dialing SSH (auto-rollback on SSH failure), with conflict error dialogs for `127.0.0.1` and per-interface partial binding (`0.0.0.0`) showing succeeded/failed lists.
-  - **Sanitized Tunnel Import / Export**: Export a single tunnel as JSON with passwords, passphrases, and internal IDs stripped for safe sharing; importing enforces password clearing and activates a new tunnel tab.
+  - **Sanitized Tunnel Import / Export**: Export a single tunnel as JSON with passwords, passphrases, private key paths, and internal IDs stripped for safe sharing; importing enforces clearing passwords and key paths and activates a new tunnel tab.
+  - **Sanitized Full Config Backup (Export All / Import All)**: Back up and restore all tunnels and saved nodes from the Settings menu (excluding local UI/window preferences), stripping all `password`, `passphrase`, `proxy_pass`, and `key_path` fields while preserving `saved_host_id` linkage across tunnels; two-step preview import supports **Append & Merge** (preserves existing local configs/passwords and remaps IDs) and **Overwrite Existing** (safely disconnects running tunnels and releases ports before replacing), with secondary sanitization prior to AES-256-GCM persistence.
 
 - **Transparent Credential Encryption**
   - Configuration is persisted in `~/.hopsock/hopsock.json` (`0700` directory / `0600` file), with automatic migration from legacy single-tunnel configs.
@@ -40,7 +41,7 @@ A lightweight desktop multi-hop SSH proxy tool built with **Go + Wails v2**, pur
   - **Cross-Platform System Tray & Close Action**: Standard OS minimize keeps the window in the taskbar/Dock; closing the window can be configured as **Ask / Minimize to Tray / Quit** (prompts on first close and remembers the choice), keeping tunnels running silently in the background (Windows supports left-click tray restore).
   - **Single-Instance Lock**: Acquires `~/.hopsock/hopsock.lock` on startup to prevent duplicate instances, showing a native OS error alert if HopSock is already running.
   - **Auto-Update Check & In-Place Updater**: Silently checks GitHub Releases on startup (or click the top-left version badge anytime); Windows and Linux support one-click download with live progress, in-place binary replacement, and automatic restart.
-  - **Unified Settings Menu (Bilingual, Themes & Close Action)**: Click the top-right gear icon to switch **简体中文 / English** (synced with the tray menu), **Auto (Follow System) / Light / Dark** themes, **Close Action**, and open the Saved Nodes manager with instant persistence.
+  - **Unified Settings Menu (Bilingual, Themes, Close Action & Backup)**: Click the top-right gear icon to switch **简体中文 / English** (synced with the tray menu), **Auto (Follow System) / Light / Dark** themes, **Close Action**, open the Saved Nodes manager, and access **Backup (Export All / Import All)** with instant persistence.
 
 ---
 

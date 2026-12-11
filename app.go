@@ -72,6 +72,14 @@ type ProbeResult struct {
 	ErrorMsg  string `json:"error_msg"`
 }
 
+// ImportAllPreview 描述全局配置导入前的预览摘要信息。
+type ImportAllPreview struct {
+	Filename       string `json:"filename"`
+	TunnelCount    int    `json:"tunnel_count"`
+	SavedHostCount int    `json:"saved_host_count"`
+	ExportedAt     string `json:"exported_at,omitempty"`
+}
+
 // TunnelInstance 维护单条隧道独立隔离的运行时资源与状态。
 type TunnelInstance struct {
 	mu           sync.Mutex
@@ -165,6 +173,8 @@ type App struct {
 	latestAssetName   string
 	releaseLock       func()
 	releaseLockOnce   sync.Once
+	pendingImport     *config.GlobalExportFile
+	pendingImportFile string
 }
 
 // SetInstanceLockRelease 注册单实例锁释放回调，供自更新重启新进程前提前释放互斥锁。
@@ -602,6 +612,191 @@ func (a *App) ImportTunnel() (*config.TunnelConfig, error) {
 	a.emitGlobalStatus()
 	a.appendGlobalLog("info", fmt.Sprintf("Imported tunnel config (port %d)", imported.ListenPort))
 	return &imported, nil
+}
+
+// ExportAllConfig 将全部隧道与已存跳板库严格脱敏（不含本机外观偏好、不含密码）后导出为全局备份 JSON。
+func (a *App) ExportAllConfig() error {
+	if a.ctx == nil {
+		return errors.New("application context is not ready")
+	}
+
+	a.mu.Lock()
+	cfgSnap := a.cfg.Clone()
+	lang := config.NormalizeLanguage(a.cfg.Language)
+	activeInst := a.instances[a.cfg.ActiveID]
+	a.mu.Unlock()
+
+	payload, err := config.BuildGlobalExportPayload(cfgSnap)
+	if err != nil {
+		return err
+	}
+
+	title := "导出全部配置（已自动脱敏）"
+	if lang == config.LangEN {
+		title = "Export All Config (Sanitized)"
+	}
+	defaultName := fmt.Sprintf("hopsock-backup-%s.json", time.Now().Format("20060102"))
+	savePath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           title,
+		DefaultFilename: defaultName,
+		Filters: []runtime.FileFilter{
+			{DisplayName: "HopSock Backup (*.json)", Pattern: "*.json"},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if savePath == "" {
+		return errors.New("cancelled")
+	}
+
+	if err := os.WriteFile(savePath, payload, 0o600); err != nil {
+		return fmt.Errorf("failed to write export file: %w", err)
+	}
+
+	logMsg := fmt.Sprintf("Exported %d tunnel(s) and %d saved host(s).", len(cfgSnap.Tunnels), len(cfgSnap.SavedHosts))
+	a.appendGlobalLog("info", logMsg)
+	if activeInst != nil {
+		a.appendTunnelLog(activeInst, "info", logMsg)
+	}
+	a.emitGlobalStatus()
+	return nil
+}
+
+func (a *App) prepareImportAllBytes(filename string, data []byte) (*ImportAllPreview, error) {
+	parsed, err := config.ParseGlobalImportPayload(data)
+	if err != nil {
+		return nil, err
+	}
+
+	a.mu.Lock()
+	a.pendingImport = parsed
+	a.pendingImportFile = filename
+	a.mu.Unlock()
+
+	return &ImportAllPreview{
+		Filename:       filename,
+		TunnelCount:    len(parsed.Tunnels),
+		SavedHostCount: len(parsed.SavedHosts),
+		ExportedAt:     parsed.ExportedAt,
+	}, nil
+}
+
+// PrepareImportAll 选择并校验全局配置备份文件，暂存待导入数据并返回预览摘要供前端确认。
+func (a *App) PrepareImportAll() (*ImportAllPreview, error) {
+	if a.ctx == nil {
+		return nil, errors.New("application context is not ready")
+	}
+
+	title := "导入 HopSock 全局配置备份"
+	if a.currentLanguage() == config.LangEN {
+		title = "Import HopSock Full Backup"
+	}
+	openPath, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: title,
+		Filters: []runtime.FileFilter{
+			{DisplayName: "HopSock Backup (*.json)", Pattern: "*.json"},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if openPath == "" {
+		a.CancelImportAll()
+		return nil, nil
+	}
+
+	info, err := os.Stat(openPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat file: %w", err)
+	}
+	if info.Size() > 10<<20 {
+		return nil, errors.New("import file exceeds 10MB limit")
+	}
+
+	data, err := os.ReadFile(openPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read import file: %w", err)
+	}
+
+	return a.prepareImportAllBytes(filepath.Base(openPath), data)
+}
+
+// CancelImportAll 清理暂存的待导入全局配置数据。
+func (a *App) CancelImportAll() {
+	a.mu.Lock()
+	a.pendingImport = nil
+	a.pendingImportFile = ""
+	a.mu.Unlock()
+}
+
+// ConfirmImportAll 按指定模式（"merge" 或 "overwrite"）落盘暂存的全局配置并返回最新配置。
+func (a *App) ConfirmImportAll(mode string) (*config.AppConfig, error) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "merge" && mode != "overwrite" {
+		return nil, fmt.Errorf("unsupported import mode %q", mode)
+	}
+
+	a.mu.Lock()
+	staged := a.pendingImport
+	a.mu.Unlock()
+	if staged == nil {
+		return nil, errors.New("no pending global import; please select a backup file first")
+	}
+
+	// 覆盖模式必须先安全断开所有运行中的隧道并释放端口
+	if mode == "overwrite" {
+		a.DisconnectAll()
+	}
+
+	a.mu.Lock()
+	var nextCfg config.AppConfig
+	if mode == "merge" {
+		nextCfg = config.MergeGlobalImport(a.cfg, *staged)
+	} else {
+		nextCfg = config.OverwriteGlobalImport(a.cfg, *staged)
+	}
+	nextCfg.WindowWidth = a.cfg.WindowWidth
+	nextCfg.WindowHeight = a.cfg.WindowHeight
+	nextCfg.WindowMaximized = a.cfg.WindowMaximized
+	a.mu.Unlock()
+
+	if err := config.Save(nextCfg); err != nil {
+		a.appendGlobalLog("error", "Failed to save imported config: "+err.Error())
+		return nil, err
+	}
+
+	a.mu.Lock()
+	a.cfg = nextCfg
+	if mode == "overwrite" {
+		fresh := make(map[string]*TunnelInstance, len(nextCfg.Tunnels))
+		for _, t := range nextCfg.Tunnels {
+			fresh[t.ID] = newTunnelInstance(t)
+		}
+		a.instances = fresh
+	} else {
+		a.syncInstancesLocked(nextCfg)
+	}
+	a.pendingImport = nil
+	a.pendingImportFile = ""
+	activeInst := a.instances[nextCfg.ActiveID]
+	resCfg := nextCfg.Clone()
+	a.mu.Unlock()
+
+	var logMsg string
+	if mode == "merge" {
+		logMsg = fmt.Sprintf("Imported all config (merge): +%d tunnel(s), +%d saved host(s). Passwords and key paths cleared for security.", len(staged.Tunnels), len(staged.SavedHosts))
+	} else {
+		logMsg = fmt.Sprintf("Imported all config (overwrite): %d tunnel(s), %d saved host(s). Passwords and key paths cleared for security.", len(staged.Tunnels), len(staged.SavedHosts))
+	}
+	a.appendGlobalLog("info", logMsg)
+	if activeInst != nil {
+		a.appendTunnelLog(activeInst, "info", logMsg)
+	}
+
+	a.emitGlobalStatus()
+	a.updateTrayLanguage(resCfg.Language)
+	return &resCfg, nil
 }
 
 // ConnectTunnel 保存配置后启动指定 ID 的隧道实例（互不影响其他运行中的隧道）。

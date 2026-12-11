@@ -890,3 +890,170 @@ func TestDropClearedOnReconnectAndKeepaliveRecovery(t *testing.T) {
 		t.Fatalf("expected failed manual retry to clear IsDropped, got running=%v dropped=%v err=%v", failedRetry.Running, failedRetry.IsDropped, err)
 	}
 }
+
+func TestGlobalImportMergeAndOverwriteLifecycle(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	h1, p1, _ := startControllableTestSSH(t, "u1", "pw1")
+	lp1 := reserveFreePort(t)
+
+	app := NewApp()
+	t.Cleanup(func() {
+		app.DisconnectAll()
+	})
+
+	cfg := config.AppConfig{
+		Language:    config.LangEN,
+		Theme:       config.ThemeDark,
+		CloseAction: config.CloseActionTray,
+		ActiveID:    "t1",
+		SavedHosts: []config.SavedHost{
+			{ID: "sh-local", Alias: "LocalNode", Host: h1, Port: p1, User: "u1", AuthType: config.AuthPassword, Password: "local-secret", KeyPath: "/local/.ssh/id_ed25519"},
+		},
+		Tunnels: []config.TunnelConfig{
+			{
+				ID:         "t1",
+				Name:       "RunningLocal",
+				ListenAddr: "127.0.0.1",
+				ListenPort: lp1,
+				Protocol:   config.ProtoMixed,
+				Hops: []config.HopConfig{
+					{ID: "h1", SavedHostID: "sh-local", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+				},
+			},
+			{
+				ID:         "t2",
+				Name:       "DroppedLocal",
+				ListenAddr: "127.0.0.1",
+				ListenPort: reserveFreePort(t),
+				Protocol:   config.ProtoMixed,
+				Hops: []config.HopConfig{
+					{ID: "h2", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+				},
+			},
+		},
+	}
+
+	st1, err := app.ConnectTunnel("t1", cfg)
+	if err != nil || st1.State != StateConnected {
+		t.Fatalf("ConnectTunnel t1 failed: state=%s err=%v", st1.State, err)
+	}
+
+	// 模拟 t2 处于异常掉线状态
+	app.mu.Lock()
+	inst2 := app.instances["t2"]
+	app.mu.Unlock()
+	inst2.mu.Lock()
+	inst2.state = StateError
+	inst2.isDropped = true
+	inst2.lastError = "simulated drop"
+	inst2.mu.Unlock()
+
+	// 1. 测试“追加合并 (merge)”：保留运行中 t1、保留本地密码、重映射冲突 ID、清空导入密码
+	mergeBackupJSON := []byte(`{
+  "app": "hopsock",
+  "scope": "all",
+  "version": 1,
+  "exported_at": "2026-12-11T10:00:00Z",
+  "saved_hosts": [
+    {"id": "sh-local", "alias": "ImportedNode", "host": "10.1.1.1", "port": 2222, "user": "ops", "auth_type": "key", "password": "injected-pw", "key_path": "~/.ssh/id_ed25519"}
+  ],
+  "tunnels": [
+    {"id": "t1", "name": "ImpA", "listenAddr": "127.0.0.1", "listenPort": 10911, "protocol": "mixed", "hops": [{"id": "ih1", "saved_host_id": "sh-local", "host": "10.1.1.1", "port": 2222, "username": "ops", "authType": "key", "password": "injected-pw", "keyPath": "~/.ssh/id_rsa"}]},
+    {"id": "t3", "name": "ImpB", "listenAddr": "127.0.0.1", "listenPort": 10912, "protocol": "socks5", "hops": [{"id": "ih2", "saved_host_id": "sh-local", "host": "10.1.1.1", "port": 2222, "username": "ops", "authType": "password"}]}
+  ]
+}`)
+	preview, err := app.prepareImportAllBytes("backup-merge.json", mergeBackupJSON)
+	if err != nil || preview.TunnelCount != 2 || preview.SavedHostCount != 1 || preview.Filename != "backup-merge.json" {
+		t.Fatalf("prepareImportAllBytes failed: preview=%+v err=%v", preview, err)
+	}
+
+	mergedCfg, err := app.ConfirmImportAll("merge")
+	if err != nil {
+		t.Fatalf("ConfirmImportAll(merge) failed: %v", err)
+	}
+	if len(mergedCfg.Tunnels) != 4 || len(mergedCfg.SavedHosts) != 2 {
+		t.Fatalf("expected 4 tunnels and 2 saved_hosts after merge, got %d / %d", len(mergedCfg.Tunnels), len(mergedCfg.SavedHosts))
+	}
+	if mergedCfg.SavedHosts[0].Password != "local-secret" || mergedCfg.SavedHosts[0].KeyPath != "/local/.ssh/id_ed25519" || mergedCfg.Tunnels[0].Hops[0].Password != "pw1" {
+		t.Fatalf("merge altered local secrets or key_path")
+	}
+	impHostID := mergedCfg.SavedHosts[1].ID
+	if impHostID == "sh-local" || mergedCfg.SavedHosts[1].Password != "" || mergedCfg.SavedHosts[1].KeyPath != "" {
+		t.Fatalf("expected remapped host ID and empty password/key_path, got %+v", mergedCfg.SavedHosts[1])
+	}
+	if mergedCfg.Tunnels[2].Hops[0].SavedHostID != impHostID || mergedCfg.Tunnels[3].Hops[0].SavedHostID != impHostID {
+		t.Fatalf("expected imported tunnels linked to remapped host %q, got %q and %q", impHostID, mergedCfg.Tunnels[2].Hops[0].SavedHostID, mergedCfg.Tunnels[3].Hops[0].SavedHostID)
+	}
+	if mergedCfg.Tunnels[2].Hops[0].Password != "" || mergedCfg.Tunnels[2].Hops[0].KeyPath != "" {
+		t.Fatalf("expected imported hop password and key_path cleared")
+	}
+	gsMerge := app.GetAllStatus()
+	if gsMerge.RunningCount != 1 || gsMerge.Tunnels["t1"].State != StateConnected {
+		t.Fatalf("expected t1 to remain running after merge, got %+v", gsMerge)
+	}
+
+	// 验证磁盘加密持久化可读回
+	loadedCfg, _, loadErr := config.Load()
+	if loadErr != nil || len(loadedCfg.Tunnels) != 4 || loadedCfg.SavedHosts[0].Password != "local-secret" {
+		t.Fatalf("expected encrypted config on disk to round-trip cleanly, len=%d err=%v", len(loadedCfg.Tunnels), loadErr)
+	}
+
+	// 2. 测试“覆盖现有 (overwrite)”：先断开运行中隧道释放端口，清除掉线状态，替换全部业务配置
+	overwriteBackupJSON := []byte(`{
+  "app": "hopsock",
+  "scope": "all",
+  "version": 1,
+  "exported_at": "2026-12-11T10:05:00Z",
+  "saved_hosts": [
+    {"id": "ow-sh1", "alias": "OWNode", "host": "10.2.2.2", "port": 22, "user": "root", "auth_type": "key", "password": "injected", "key_path": "/tmp/id_ed25519"}
+  ],
+  "tunnels": [
+    {"id": "ow-t1", "name": "OverwriteFirst", "listenAddr": "127.0.0.1", "listenPort": 10920, "protocol": "mixed", "hops": [{"id": "oh1", "saved_host_id": "ow-sh1", "host": "10.2.2.2", "port": 22, "username": "root", "authType": "key", "password": "injected", "keyPath": "/tmp/id_rsa"}]}
+  ]
+}`)
+	if _, err := app.prepareImportAllBytes("backup-ow.json", overwriteBackupJSON); err != nil {
+		t.Fatalf("prepareImportAllBytes overwrite failed: %v", err)
+	}
+
+	owCfg, err := app.ConfirmImportAll("overwrite")
+	if err != nil {
+		t.Fatalf("ConfirmImportAll(overwrite) failed: %v", err)
+	}
+	if len(owCfg.Tunnels) != 1 || owCfg.ActiveID != "ow-t1" || len(owCfg.SavedHosts) != 1 {
+		t.Fatalf("unexpected overwrite config: %+v", owCfg)
+	}
+	if owCfg.Theme != config.ThemeDark || owCfg.Language != config.LangEN || owCfg.CloseAction != config.CloseActionTray {
+		t.Fatalf("overwrite lost local preferences: %+v", owCfg)
+	}
+	if owCfg.SavedHosts[0].Password != "" || owCfg.SavedHosts[0].KeyPath != "" || owCfg.Tunnels[0].Hops[0].Password != "" || owCfg.Tunnels[0].Hops[0].KeyPath != "" {
+		t.Fatalf("overwrite did not clear imported passwords and key_path")
+	}
+
+	// 验证原运行中隧道 t1 已断开且监听端口 lp1 已释放
+	reLn, reErr := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", lp1))
+	if reErr != nil {
+		t.Fatalf("expected old running tunnel port %d released after overwrite: %v", lp1, reErr)
+	}
+	_ = reLn.Close()
+
+	gsOW := app.GetAllStatus()
+	if gsOW.RunningCount != 0 || gsOW.Tunnels["ow-t1"].IsDropped {
+		t.Fatalf("expected RunningCount=0 and no dropped state after overwrite, got %+v", gsOW)
+	}
+
+	// 验证底部全局日志为纯英文格式
+	var sawMergeLog, sawOverwriteLog bool
+	for _, entry := range gsOW.GlobalLogs {
+		if strings.Contains(entry.Message, "[INFO] Imported all config (merge): +2 tunnel(s), +1 saved host(s). Passwords and key paths cleared for security.") {
+			sawMergeLog = true
+		}
+		if strings.Contains(entry.Message, "[INFO] Imported all config (overwrite): 1 tunnel(s), 1 saved host(s). Passwords and key paths cleared for security.") {
+			sawOverwriteLog = true
+		}
+	}
+	if !sawMergeLog || !sawOverwriteLog {
+		t.Fatalf("expected pure English [INFO] import logs, got %+v", gsOW.GlobalLogs)
+	}
+}

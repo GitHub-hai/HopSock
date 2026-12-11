@@ -24,6 +24,15 @@ const I18N = {
     closeActionTray: "挂入后台",
     closeActionQuit: "直接退出",
     manageSavedHostsBtn: "管理已存节点...",
+    settingsBackupLabel: "配置备份",
+    exportAllBtn: "导出全部",
+    importAllBtn: "导入全部",
+    importAllModalTitle: "导入全部配置",
+    importAllSummaryCounts: "共 {tunnels} 条隧道、{hosts} 个已存跳板",
+    importAllNoPwdHint: "出于安全，导入数据不含密码及私钥路径，启动前请补充",
+    importAllMergeBtn: "追加合并",
+    importAllOverwriteBtn: "覆盖现有",
+    importAllOverwriteWarn: "“覆盖现有”将断开当前运行中的隧道",
     closeConfirmTitle: "关闭 HopSock 窗口",
     closeConfirmDesc: "您希望将 HopSock 最小化到系统托盘后台运行，还是直接退出程序？",
     closeConfirmTrayBtn: "最小化到托盘（后台运行）",
@@ -197,6 +206,15 @@ const I18N = {
     closeActionTray: "Tray",
     closeActionQuit: "Quit",
     manageSavedHostsBtn: "Manage Saved Nodes...",
+    settingsBackupLabel: "Backup",
+    exportAllBtn: "Export All",
+    importAllBtn: "Import All",
+    importAllModalTitle: "Import All Config",
+    importAllSummaryCounts: "{tunnels} tunnel(s), {hosts} saved node(s)",
+    importAllNoPwdHint: "Passwords and key paths are stripped for security. Please refill before starting.",
+    importAllMergeBtn: "Append & Merge",
+    importAllOverwriteBtn: "Overwrite Existing",
+    importAllOverwriteWarn: "Overwrite will disconnect currently running tunnels",
     closeConfirmTitle: "Close HopSock",
     closeConfirmDesc: "Minimize HopSock to the system tray in the background, or quit the app?",
     closeConfirmTrayBtn: "Minimize to Tray (Background)",
@@ -432,6 +450,10 @@ document.addEventListener("alpine:init", () => {
     hostManagerEditingId: null,
     hostManagerForm: null,
     hostManagerError: "",
+    importAllModalOpen: false,
+    importAllPreview: null,
+    importAllBusy: false,
+    importAllError: "",
     systemPrefersDark: window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)").matches : true,
 
     async init() {
@@ -1913,6 +1935,106 @@ document.addEventListener("alpine:init", () => {
         );
       } catch (err) {
         this.showStatusNotice(`Import failed: ${err}`, 4500);
+      }
+    },
+
+    async exportAllConfig() {
+      this.settingsOpen = false;
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.ExportAllConfig) return;
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      await this.persistConfig();
+      try {
+        await window.go.main.App.ExportAllConfig();
+        this.showStatusNotice("Exported all config (passwords and key paths stripped).");
+      } catch (err) {
+        const msg = String(err || "");
+        if (msg.includes("cancelled")) return;
+        this.showStatusNotice(`Export all failed: ${msg}`, 4500);
+      }
+    },
+
+    async importAllConfig() {
+      this.settingsOpen = false;
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.PrepareImportAll) return;
+      try {
+        const preview = await window.go.main.App.PrepareImportAll();
+        if (!preview) return;
+        this.tunnelMenuOpen = false;
+        this.closeHostPicker();
+        this.aliasModalHopIndex = null;
+        this.importAllPreview = preview;
+        this.importAllError = "";
+        this.importAllBusy = false;
+        this.importAllModalOpen = true;
+      } catch (err) {
+        this.showStatusNotice(`Import all failed: ${err}`, 4500);
+      }
+    },
+
+    cancelImportAllModal() {
+      if (this.importAllBusy) return;
+      this.importAllModalOpen = false;
+      this.importAllPreview = null;
+      this.importAllError = "";
+      if (window.go && window.go.main && window.go.main.App && window.go.main.App.CancelImportAll) {
+        window.go.main.App.CancelImportAll().catch(() => {});
+      }
+    },
+
+    async confirmImportAll(mode) {
+      if (this.importAllBusy || !this.importAllPreview) return;
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.ConfirmImportAll) return;
+
+      this.importAllBusy = true;
+      this.importAllError = "";
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      try {
+        await this.persistConfig();
+        const nextCfg = await window.go.main.App.ConfirmImportAll(mode);
+        const gs = await window.go.main.App.GetAllStatus();
+
+        this.closeHostPicker();
+        this.aliasModalHopIndex = null;
+        this.clearAllHopProbes();
+        this.copiedTip = false;
+        this.logsCopied = false;
+        if (mode === "overwrite") {
+          this.bindReportModal = null;
+          this.bindReportQueue = [];
+          this.tunnelStatuses = {};
+        }
+
+        if (nextCfg) {
+          this.suppressAutoSave = true;
+          this.config = this.normalizeClientConfig(nextCfg);
+          this.$nextTick(() => {
+            this.suppressAutoSave = false;
+            this.scrollActiveTabIntoView(this.config.active_id);
+          });
+        }
+        if (gs) {
+          this.applyGlobalStatus(gs);
+        }
+
+        const counts = `${this.importAllPreview.tunnel_count} tunnel(s), ${this.importAllPreview.saved_host_count} saved host(s)`;
+        this.importAllModalOpen = false;
+        this.importAllPreview = null;
+        this.showStatusNotice(
+          mode === "overwrite"
+            ? `Overwrote config (${counts}). Passwords and key paths cleared for security.`
+            : `Merged config (+${counts}). Passwords and key paths cleared for security.`,
+          5000
+        );
+      } catch (err) {
+        this.importAllError = String(err || "Import failed");
+      } finally {
+        this.importAllBusy = false;
       }
     },
 
