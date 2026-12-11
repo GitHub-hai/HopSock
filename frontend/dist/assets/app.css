@@ -78,6 +78,13 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* 允许日志面板与底栏摘要自由划词选中并复制 */
+.log-selectable,
+.log-selectable * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 /* Wails 无边框窗口拖拽 */
 .drag-region {
   --wails-draggable: drag;

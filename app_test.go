@@ -784,3 +784,109 @@ func TestUnexpectedDropVsManualDisconnect(t *testing.T) {
 		t.Fatalf("expected successful reconnect to clear IsDropped, got state=%s dropped=%v err=%v", st2Reconnected.State, st2Reconnected.IsDropped, err)
 	}
 }
+
+func TestDropClearedOnReconnectAndKeepaliveRecovery(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	h1, p1, dropSSH := startControllableTestSSH(t, "u1", "pw1")
+	lp := reserveFreePort(t)
+
+	app := NewApp()
+	t.Cleanup(func() {
+		app.DisconnectAll()
+	})
+
+	cfg := config.AppConfig{
+		ActiveID: "t1",
+		Tunnels: []config.TunnelConfig{
+			{
+				ID:         "t1",
+				Name:       "AutoRecover",
+				ListenAddr: "127.0.0.1",
+				ListenPort: lp,
+				Protocol:   config.ProtoMixed,
+				Hops: []config.HopConfig{
+					{ID: "h1", Host: h1, Port: p1, Username: "u1", AuthType: config.AuthPassword, Password: "pw1"},
+				},
+			},
+		},
+	}
+
+	st, err := app.ConnectTunnel("t1", cfg)
+	if err != nil || st.State != StateConnected || !st.Running || st.IsDropped {
+		t.Fatalf("initial connect failed: state=%s running=%v dropped=%v err=%v", st.State, st.Running, st.IsDropped, err)
+	}
+
+	// 1. 触发一次异常掉线
+	dropSSH()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if app.GetAllStatus().Tunnels["t1"].IsDropped {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !app.GetAllStatus().Tunnels["t1"].IsDropped {
+		t.Fatal("expected IsDropped=true after drop")
+	}
+
+	// 2. 重连成功：清除 IsDropped 且日志含 reconnected 记录
+	reconn, err := app.ConnectTunnel("t1", cfg)
+	if err != nil || reconn.State != StateConnected || !reconn.Running || reconn.IsDropped {
+		t.Fatalf("reconnect failed: state=%s running=%v dropped=%v err=%v", reconn.State, reconn.Running, reconn.IsDropped, err)
+	}
+	sawReconnected := false
+	for _, entry := range reconn.Logs {
+		if strings.Contains(entry.Message, "[INFO] Tunnel [AutoRecover] reconnected.") {
+			sawReconnected = true
+			break
+		}
+	}
+	if !sawReconnected {
+		t.Fatalf("expected reconnected log entry, got %+v", reconn.Logs)
+	}
+
+	// 3. 模拟旧会话延迟触发 handleUnexpectedDisconnect：不得污染新会话状态
+	app.mu.Lock()
+	inst := app.instances["t1"]
+	app.mu.Unlock()
+	inst.mu.Lock()
+	curToken := inst.sessionToken
+	inst.mu.Unlock()
+
+	app.handleUnexpectedDisconnect(inst, curToken-1, 1, fmt.Errorf("stale EOF"))
+	afterStale := app.GetAllStatus().Tunnels["t1"]
+	if afterStale.State != StateConnected || afterStale.IsDropped {
+		t.Fatalf("stale disconnect corrupted current session: state=%s dropped=%v", afterStale.State, afterStale.IsDropped)
+	}
+
+	// 4. 模拟心跳恢复：updateTunnelLatency(rttMs >= 0) 清除残留 isDropped 并记录重连
+	inst.mu.Lock()
+	inst.isDropped = true
+	inst.mu.Unlock()
+	app.updateTunnelLatency(inst, curToken, 24)
+	afterKA := app.GetAllStatus().Tunnels["t1"]
+	if afterKA.State != StateConnected || !afterKA.Running || afterKA.IsDropped || afterKA.LatencyMs != 24 {
+		t.Fatalf("expected keepalive recovery to clear IsDropped, got state=%s running=%v dropped=%v latency=%d", afterKA.State, afterKA.Running, afterKA.IsDropped, afterKA.LatencyMs)
+	}
+
+	// 5. 异常掉线后手动发起重连但失败时，IsDropped 应保持清除，不回流旧掉线状态
+	dropSSH()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if app.GetAllStatus().Tunnels["t1"].IsDropped {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !app.GetAllStatus().Tunnels["t1"].IsDropped {
+		t.Fatal("expected IsDropped=true after second drop")
+	}
+	badCfg := cfg
+	badCfg.Tunnels[0].Hops = nil
+	failedRetry, err := app.ConnectTunnel("t1", badCfg)
+	if err == nil || failedRetry.Running || failedRetry.IsDropped {
+		t.Fatalf("expected failed manual retry to clear IsDropped, got running=%v dropped=%v err=%v", failedRetry.Running, failedRetry.IsDropped, err)
+	}
+}

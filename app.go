@@ -44,6 +44,7 @@ type TunnelStatus struct {
 	ID         string            `json:"id"`
 	Name       string            `json:"name"`
 	State      ConnState         `json:"state"`
+	Running    bool              `json:"running"`
 	IsDropped  bool              `json:"isDropped"`
 	HopCount   int               `json:"hopCount"`
 	ListenAddr string            `json:"listenAddr"`
@@ -116,11 +117,14 @@ func (inst *TunnelInstance) snapshotLocked() TunnelStatus {
 		r.Failed = append([]proxy.BindError(nil), inst.bindReport.Failed...)
 		reportCopy = &r
 	}
+	running := inst.state == StateConnected
+	dropped := inst.isDropped && inst.state == StateError
 	return TunnelStatus{
 		ID:         inst.id,
 		Name:       inst.name,
 		State:      inst.state,
-		IsDropped:  inst.isDropped,
+		Running:    running,
+		IsDropped:  dropped,
 		HopCount:   inst.hopCount,
 		ListenAddr: inst.listenAddr,
 		ListenPort: inst.listenPort,
@@ -657,15 +661,17 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	inst := a.getOrCreateInstance(target)
 	displayName := tunnelDisplayName(target)
 
+	// 先递增会话令牌使旧会话异步断连回调立即失效，再清理残留连接（绝不触碰其他隧道）
 	inst.mu.Lock()
+	inst.sessionToken++
 	wasDropped := inst.isDropped
+	inst.isDropped = false
 	inst.mu.Unlock()
 
 	if err := target.ValidateForConnect(); err != nil {
 		inst.mu.Lock()
 		inst.name = target.Name
 		inst.state = StateError
-		inst.isDropped = wasDropped
 		inst.lastError = err.Error()
 		inst.summary = err.Error()
 		inst.latencyMs = -1
@@ -700,7 +706,6 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 		inst.mu.Lock()
 		inst.name = target.Name
 		inst.state = StateError
-		inst.isDropped = wasDropped
 		inst.hopCount = 0
 		inst.listenPort = target.ListenPort
 		inst.listenAddr = net.JoinHostPort(target.ListenAddr, strconv.Itoa(target.ListenPort))
@@ -792,7 +797,6 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 			return snap, errors.New("connection canceled")
 		}
 		inst.state = StateError
-		inst.isDropped = wasDropped
 		inst.hopCount = 0
 		inst.lastError = err.Error()
 		inst.summary = err.Error()
@@ -839,7 +843,6 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 		inst.listeners = nil
 		inst.cancelDial = nil
 		inst.state = StateError
-		inst.isDropped = wasDropped
 		inst.hopCount = 0
 		inst.lastError = err.Error()
 		inst.summary = err.Error()
@@ -904,6 +907,9 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 			listenSummary = strings.Join(report.Succeeded, ", ")
 		}
 		a.appendTunnelLog(inst, "success", fmt.Sprintf("[INFO] Tunnel [%s] listening on %s (%s, %d hop(s))", displayName, listenSummary, target.Protocol, hopCountSnap))
+	}
+	if wasDropped {
+		a.appendTunnelLog(inst, "success", fmt.Sprintf("[INFO] Tunnel [%s] reconnected.", displayName))
 	}
 
 	inst.mu.Lock()
@@ -1030,9 +1036,29 @@ func (a *App) updateTunnelLatency(inst *TunnelInstance, token uint64, rttMs int6
 		inst.mu.Unlock()
 		return
 	}
+	recoveredDrop := false
+	displayName := strings.TrimSpace(inst.name)
+	if displayName == "" {
+		displayName = inst.id
+	}
+	if rttMs >= 0 && inst.isDropped {
+		inst.isDropped = false
+		inst.lastError = ""
+		recoveredDrop = true
+	}
 	inst.latencyMs = rttMs
 	snap := inst.snapshotLocked()
 	inst.mu.Unlock()
+
+	if recoveredDrop {
+		a.appendTunnelLog(inst, "success", fmt.Sprintf("[INFO] Tunnel [%s] reconnected.", displayName))
+		inst.mu.Lock()
+		snap = inst.snapshotLocked()
+		inst.mu.Unlock()
+		a.emitTunnelStatus(snap)
+		a.emitGlobalStatus()
+		return
+	}
 
 	a.emitTunnelStatus(snap)
 }
@@ -1182,7 +1208,7 @@ func (a *App) teardownInstance(inst *TunnelInstance) {
 
 func (a *App) handleUnexpectedDisconnect(inst *TunnelInstance, token uint64, hopIdx int, err error) {
 	inst.mu.Lock()
-	if inst.sessionToken != token || inst.state == StateDisconnected {
+	if inst.sessionToken != token || inst.state != StateConnected {
 		inst.mu.Unlock()
 		return
 	}
@@ -1199,7 +1225,6 @@ func (a *App) handleUnexpectedDisconnect(inst *TunnelInstance, token uint64, hop
 	msg := fmt.Sprintf("Hop #%d disconnected unexpectedly: %v", hopIdx, err)
 	inst.lastError = msg
 	inst.summary = msg
-	snap := inst.snapshotLocked()
 	inst.mu.Unlock()
 
 	if srv != nil {
@@ -1211,6 +1236,15 @@ func (a *App) handleUnexpectedDisconnect(inst *TunnelInstance, token uint64, hop
 	}
 
 	a.appendTunnelLog(inst, "error", msg)
+
+	inst.mu.Lock()
+	if inst.sessionToken != token || inst.state != StateError {
+		inst.mu.Unlock()
+		return
+	}
+	snap := inst.snapshotLocked()
+	inst.mu.Unlock()
+
 	a.emitTunnelStatus(snap)
 	a.emitGlobalStatus()
 }

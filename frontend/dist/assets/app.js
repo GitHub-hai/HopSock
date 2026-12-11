@@ -82,6 +82,7 @@ const I18N = {
     startAll: "全部启动",
     stopAll: "全部断开",
     logsTitle: "运行日志",
+    copyLogsTip: "复制全部日志",
     clearBtn: "清空",
     noLogs: "暂无日志记录",
     ready: "就绪",
@@ -254,6 +255,7 @@ const I18N = {
     startAll: "Start All",
     stopAll: "Stop All",
     logsTitle: "Logs",
+    copyLogsTip: "Copy all logs",
     clearBtn: "Clear",
     noLogs: "No logs yet",
     ready: "Ready",
@@ -397,6 +399,7 @@ document.addEventListener("alpine:init", () => {
     dragOverPos: null,
     isDraggingTunnel: false,
     copiedTip: false,
+    logsCopied: false,
     pinging: false,
     showSecrets: {},
     hopProbes: {},
@@ -462,7 +465,7 @@ document.addEventListener("alpine:init", () => {
           const nextLogs = [...(prev.logs || []), entry].slice(-100);
           this.tunnelStatuses = {
             ...this.tunnelStatuses,
-            [entry.tunnelId]: { ...prev, logs: nextLogs },
+            [entry.tunnelId]: this.normalizeTunnelStatus(entry.tunnelId, { ...prev, logs: nextLogs }),
           };
           if (entry.tunnelId === this.config.active_id) {
             this.$nextTick(() => this.scrollLogsToBottom());
@@ -628,6 +631,7 @@ document.addEventListener("alpine:init", () => {
         id,
         name: "",
         state: "disconnected",
+        running: false,
         isDropped: false,
         hopCount: 0,
         listenAddr: "",
@@ -640,21 +644,40 @@ document.addEventListener("alpine:init", () => {
       };
     },
 
+    normalizeTunnelStatus(id, snap) {
+      const merged = {
+        ...this.defaultTunnelStatus(id),
+        ...(snap || {}),
+        id,
+        logs: snap && Array.isArray(snap.logs) ? snap.logs : [],
+      };
+      const state = merged.state || "disconnected";
+      merged.running = merged.running === true || state === "connected";
+      if (merged.running || state === "connected" || state === "disconnected" || state === "connecting") {
+        merged.isDropped = false;
+      }
+      if (merged.running) {
+        merged.lastError = "";
+      }
+      return merged;
+    },
+
     applyTunnelStatus(snap) {
+      if (!snap || !snap.id) return;
       this.tunnelStatuses = {
         ...this.tunnelStatuses,
-        [snap.id]: {
-          ...this.defaultTunnelStatus(snap.id),
-          ...snap,
-          logs: Array.isArray(snap.logs) ? snap.logs : [],
-        },
+        [snap.id]: this.normalizeTunnelStatus(snap.id, snap),
       };
       this.recomputeRunningCount();
     },
 
     applyGlobalStatus(gs) {
       if (gs.tunnels && typeof gs.tunnels === "object") {
-        this.tunnelStatuses = gs.tunnels;
+        const normalized = {};
+        for (const [id, snap] of Object.entries(gs.tunnels)) {
+          normalized[id] = this.normalizeTunnelStatus(id, snap);
+        }
+        this.tunnelStatuses = normalized;
       }
       if (typeof gs.runningCount === "number") {
         this.runningCount = gs.runningCount;
@@ -699,7 +722,7 @@ document.addEventListener("alpine:init", () => {
       const id = typeof tunnel === "string" ? tunnel : (tunnel && tunnel.id) || "";
       const st = id ? this.tunnelStatuses[id] : null;
       const state = st ? st.state || "disconnected" : "disconnected";
-      const dropped = !!(st && st.isDropped && state !== "connected" && state !== "connecting");
+      const dropped = this.isTunnelDropped(id);
       const dark = this.isDark;
 
       if (state === "connecting") {
@@ -732,10 +755,30 @@ document.addEventListener("alpine:init", () => {
         : "bg-rose-500 ring-2 ring-rose-500/20 status-breathe";
     },
 
+    isTunnelRunning(tunnelOrId) {
+      const id = typeof tunnelOrId === "string" ? tunnelOrId : (tunnelOrId && tunnelOrId.id) || "";
+      if (!id) return false;
+      const st = this.tunnelStatuses[id];
+      return !!(st && (st.running === true || st.state === "connected"));
+    },
+
+    clearLocalDropped(id) {
+      if (!id) return;
+      const prev = this.tunnelStatuses[id];
+      if (!prev || !prev.isDropped) return;
+      this.tunnelStatuses = {
+        ...this.tunnelStatuses,
+        [id]: this.normalizeTunnelStatus(id, { ...prev, isDropped: false }),
+      };
+    },
+
     isTunnelDropped(tunnelOrId) {
       const id = typeof tunnelOrId === "string" ? tunnelOrId : (tunnelOrId && tunnelOrId.id) || "";
-      const st = id ? this.tunnelStatuses[id] : null;
-      return !!(st && st.isDropped && st.state !== "connected" && st.state !== "connecting");
+      if (!id || this.isTunnelRunning(id)) return false;
+      const exists = (this.config.tunnels || []).some((t) => t.id === id);
+      if (!exists) return false;
+      const st = this.tunnelStatuses[id];
+      return !!(st && st.isDropped === true && st.state === "error");
     },
 
     get isActiveDropped() {
@@ -743,7 +786,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     get droppedTunnels() {
-      return (this.config.tunnels || []).filter((t) => this.isTunnelDropped(t.id));
+      return (this.config.tunnels || []).filter((t) => this.isTunnelDropped(t.id) && !this.isTunnelRunning(t.id));
     },
 
     get hasHiddenDroppedTunnels() {
@@ -1042,6 +1085,7 @@ document.addEventListener("alpine:init", () => {
       }
       this.config.active_id = id;
       this.copiedTip = false;
+      this.logsCopied = false;
       this.scheduleSave();
       this.scrollActiveTabIntoView(id);
       if (this.logsExpanded) {
@@ -1152,15 +1196,17 @@ document.addEventListener("alpine:init", () => {
     scrollActiveTabIntoView(id) {
       const targetId = id || this.config.active_id;
       this.$nextTick(() => {
-        const container = this.$refs.tabScroll;
-        if (!container) return;
-        const buttons = container.querySelectorAll("[data-tunnel-id]");
-        for (const btn of buttons) {
-          if (btn.getAttribute("data-tunnel-id") === targetId) {
-            btn.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
-            break;
+        requestAnimationFrame(() => {
+          const container = this.$refs.tabScroll;
+          if (!container) return;
+          const buttons = container.querySelectorAll("[data-tunnel-id]");
+          for (const btn of buttons) {
+            if (btn.getAttribute("data-tunnel-id") === targetId) {
+              btn.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+              break;
+            }
           }
-        }
+        });
       });
     },
 
@@ -1873,6 +1919,7 @@ document.addEventListener("alpine:init", () => {
     async toggleTunnel() {
       if (!window.go || !window.go.main || !window.go.main.App) return;
       const tid = this.activeTunnel.id;
+      this.clearLocalDropped(tid);
 
       if (this.isConnected || this.isConnecting) {
         const snap = await window.go.main.App.DisconnectTunnel(tid);
@@ -1899,6 +1946,7 @@ document.addEventListener("alpine:init", () => {
 
     async connectAllTunnels() {
       if (!window.go || !window.go.main || !window.go.main.App) return;
+      (this.config.tunnels || []).forEach((t) => this.clearLocalDropped(t.id));
       if (this.saveTimer) {
         clearTimeout(this.saveTimer);
         this.saveTimer = null;
@@ -1909,6 +1957,7 @@ document.addEventListener("alpine:init", () => {
 
     async disconnectAllTunnels() {
       if (!window.go || !window.go.main || !window.go.main.App) return;
+      (this.config.tunnels || []).forEach((t) => this.clearLocalDropped(t.id));
       const gs = await window.go.main.App.DisconnectAll();
       if (gs) this.applyGlobalStatus(gs);
     },
@@ -1947,6 +1996,40 @@ document.addEventListener("alpine:init", () => {
         }, 1600);
       } catch (err) {
         console.error("Failed to copy endpoint:", err);
+      }
+    },
+
+    handleFooterDetailClick() {
+      const sel = window.getSelection && window.getSelection();
+      if (sel && sel.toString().length > 0) {
+        return;
+      }
+      this.toggleLogs();
+    },
+
+    async copyLogs() {
+      const list = (this.activeStatus && this.activeStatus.logs) || [];
+      if (list.length === 0) return;
+      const text = list.map((item) => `${item.time} ${item.message}`).join("\n");
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        this.logsCopied = true;
+        setTimeout(() => {
+          this.logsCopied = false;
+        }, 1600);
+      } catch (err) {
+        console.error("Failed to copy logs:", err);
       }
     },
 

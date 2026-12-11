@@ -320,6 +320,9 @@ func (c *Chain) keepAliveLoop(hop hopConn, isLast bool) {
 					return
 				}
 			} else {
+				if misses > 0 && c.opts.OnLog != nil {
+					c.opts.OnLog("info", fmt.Sprintf("Hop #%d keepalive recovered (%dms)", hop.index, rttMs))
+				}
 				misses = 0
 				if isLast && c.opts.OnLatency != nil {
 					c.opts.OnLatency(rttMs)
