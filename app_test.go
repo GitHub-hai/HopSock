@@ -19,6 +19,7 @@ import (
 
 	"hopsock/internal/config"
 	"hopsock/internal/proxy"
+	"hopsock/internal/sshchain"
 )
 
 func startAppTestSSH(t *testing.T, user, password string) (string, int) {
@@ -1096,4 +1097,113 @@ func TestWindowHiddenSuppressesEventEmitWhileRecordingLogs(t *testing.T) {
 
 	a.windowHidden.Store(false)
 	a.ctx = nil
+}
+
+func TestResolveHostKeyMismatchAndKnownHostsRPC(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+
+	a := NewApp()
+	if err := a.ResolveHostKeyMismatch("", "append"); err == nil {
+		t.Fatal("expected error for empty token")
+	}
+	if err := a.ResolveHostKeyMismatch("unknown", "invalid"); err == nil {
+		t.Fatal("expected error for invalid mode")
+	}
+
+	_, privA, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("gen keyA: %v", err)
+	}
+	signerA, _ := ssh.NewSignerFromKey(privA)
+	_, privB, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("gen keyB: %v", err)
+	}
+	signerB, _ := ssh.NewSignerFromKey(privB)
+
+	khPath, err := sshchain.KnownHostsPath()
+	if err != nil {
+		t.Fatalf("KnownHostsPath: %v", err)
+	}
+	if err := sshchain.AppendKnownHostKey(khPath, "[1.1.1.1]:3122", signerA.PublicKey()); err != nil {
+		t.Fatalf("seed known_hosts: %v", err)
+	}
+
+	// Register expired token -> must fail
+	expiredInfo := a.registerPendingHostKey(&sshchain.HostKeyMismatchError{
+		HopIndex:             1,
+		Host:                 "1.1.1.1:3122",
+		NormalizedHost:       "[1.1.1.1]:3122",
+		KeyType:              signerB.PublicKey().Type(),
+		GotFingerprint:       ssh.FingerprintSHA256(signerB.PublicKey()),
+		ExistingFingerprints: []string{ssh.FingerprintSHA256(signerA.PublicKey())},
+		Key:                  signerB.PublicKey(),
+		KnownHostsPath:       khPath,
+	}, "t1", "Demo")
+	a.mu.Lock()
+	entry := a.pendingHostKeys[expiredInfo.Token]
+	entry.expiresAt = time.Now().Add(-1 * time.Minute)
+	a.pendingHostKeys[expiredInfo.Token] = entry
+	a.mu.Unlock()
+	if err := a.ResolveHostKeyMismatch(expiredInfo.Token, "append"); err == nil {
+		t.Fatal("expected expired token to be rejected")
+	}
+
+	// Register valid token -> append succeeds, reuse fails
+	inst := newTunnelInstance(config.TunnelConfig{ID: "t1", Name: "Demo"})
+	info := a.registerPendingHostKey(&sshchain.HostKeyMismatchError{
+		HopIndex:             1,
+		Host:                 "1.1.1.1:3122",
+		NormalizedHost:       "[1.1.1.1]:3122",
+		KeyType:              signerB.PublicKey().Type(),
+		GotFingerprint:       ssh.FingerprintSHA256(signerB.PublicKey()),
+		ExistingFingerprints: []string{ssh.FingerprintSHA256(signerA.PublicKey())},
+		Key:                  signerB.PublicKey(),
+		KnownHostsPath:       khPath,
+	}, "t1", "Demo")
+	inst.mu.Lock()
+	inst.hostKeyMismatch = info
+	inst.mu.Unlock()
+	a.mu.Lock()
+	a.instances["t1"] = inst
+	a.mu.Unlock()
+
+	if err := a.ResolveHostKeyMismatch(info.Token, "append"); err != nil {
+		t.Fatalf("ResolveHostKeyMismatch(append) failed: %v", err)
+	}
+	if err := a.ResolveHostKeyMismatch(info.Token, "append"); err == nil {
+		t.Fatal("expected one-time token reuse to fail")
+	}
+
+	inst.mu.Lock()
+	cleared := inst.hostKeyMismatch == nil
+	logs := append([]LogEntry(nil), inst.logs...)
+	inst.mu.Unlock()
+	if !cleared {
+		t.Fatal("expected inst.hostKeyMismatch cleared after resolve")
+	}
+	if len(logs) == 0 || !strings.Contains(logs[len(logs)-1].Message, "[WARN] Trusted additional SSH host key") {
+		t.Fatalf("expected English [WARN] log, got %+v", logs)
+	}
+
+	entries, err := a.ListKnownHosts()
+	if err != nil {
+		t.Fatalf("ListKnownHosts failed: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 coexisting known hosts, got %+v", entries)
+	}
+
+	if err := a.DeleteKnownHost("[1.1.1.1]:3122", ssh.FingerprintSHA256(signerA.PublicKey())); err != nil {
+		t.Fatalf("DeleteKnownHost failed: %v", err)
+	}
+	entries, err = a.ListKnownHosts()
+	if err != nil {
+		t.Fatalf("ListKnownHosts after delete failed: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Fingerprint != ssh.FingerprintSHA256(signerB.PublicKey()) {
+		t.Fatalf("expected only signerB left, got %+v", entries)
+	}
 }

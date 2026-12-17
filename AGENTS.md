@@ -4,6 +4,7 @@
 - **后端**：Go + Wails v2（`go.mod` 模块名 `hopsock`）。
 - **前端**：`frontend/dist/` 下原生 HTML5 + Tailwind CSS v4 + Alpine.js v3（离线文件位于 `frontend/dist/assets/vendor/`），通过 `//go:embed all:frontend/dist` 直接嵌入二进制，**不依赖 Node/npm 构建步骤**。
 - **版本注入**：版本变量位于 `main.Version`，编译参数使用 `-ldflags "-s -w -X main.Version=<tag>"`。
+- **版本迭代规则（Tag 发版）**：版本号采用 `v<major>.<minor>.<patch>`，子版本号上限为 `10`，达到 `10` 后下次发版直接进位归零（例如 `v1.0.10` 发新版直接升为 `v1.1.0`，`v1.10.10` 发新版升为 `v2.0.0`）。
 
 ## 核心不变量
 1. **并发加锁顺序**：`app.go` 中同时操作全局锁与单隧道锁时，必须严格遵守 `a.mu -> inst.mu`；禁止在持锁期间执行网络拨号、`Close()` 或 `runtime.EventsEmit`。

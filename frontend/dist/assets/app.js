@@ -24,6 +24,25 @@ const I18N = {
     closeActionTray: "挂入后台",
     closeActionQuit: "直接退出",
     manageSavedHostsBtn: "管理已存节点...",
+    manageKnownHostsBtn: "已知主机指纹...",
+    knownHostsTitle: "已知主机指纹",
+    knownHostsSearchPlaceholder: "搜索主机、算法或指纹...",
+    knownHostsEmpty: "暂无已钉选的 SSH 主机指纹",
+    knownHostsNoMatch: "未找到匹配的已知主机记录",
+    knownHostsDeleteTip: "删除此指纹",
+    knownHostsLoadError: "读取已知主机记录失败",
+    hostKeyMismatchTitle: "SSH 主机指纹变更",
+    hostKeyMismatchWarn: "目标主机返回的公钥与本地 known_hosts 记录不一致。若为端口转发复用、容器重建或双机切换，可追加信任使其共存；若非预期变更请取消并排查中间人风险。",
+    hostKeyHopLabel: "跳板 #{index}",
+    hostKeyTypeLabel: "密钥算法",
+    hostKeyExistingLabel: "已信任指纹（{count}）",
+    hostKeyNewLabel: "本次收到新指纹",
+    hostKeyAppendBtn: "同时信任（共存）",
+    hostKeyReplaceBtn: "替换旧指纹",
+    hostKeyAppendHint: "保留旧指纹并追加新指纹，适合同 IP:Port 切换多台主机",
+    hostKeyReplaceHint: "移除该主机的旧指纹，仅保留本次新指纹",
+    clearHopTip: "清空当前跳板",
+    deleteHopLockedTip: "请先删除下级跳板",
     settingsBackupLabel: "配置备份",
     exportAllBtn: "导出全部",
     importAllBtn: "导入全部",
@@ -206,6 +225,25 @@ const I18N = {
     closeActionTray: "Tray",
     closeActionQuit: "Quit",
     manageSavedHostsBtn: "Manage Saved Nodes...",
+    manageKnownHostsBtn: "Known Hosts...",
+    knownHostsTitle: "Known Hosts",
+    knownHostsSearchPlaceholder: "Search host, key type, or fingerprint...",
+    knownHostsEmpty: "No pinned SSH host fingerprints yet",
+    knownHostsNoMatch: "No matching known host entries",
+    knownHostsDeleteTip: "Delete fingerprint",
+    knownHostsLoadError: "Failed to load known hosts",
+    hostKeyMismatchTitle: "SSH Host Key Mismatch",
+    hostKeyMismatchWarn: "The server host key differs from ~/.hopsock/known_hosts. If this IP:Port is shared across multiple hosts or rebuilt, you can trust & add it to coexist; otherwise cancel and check for MITM.",
+    hostKeyHopLabel: "Hop #{index}",
+    hostKeyTypeLabel: "Key Type",
+    hostKeyExistingLabel: "Trusted Fingerprint(s) ({count})",
+    hostKeyNewLabel: "Received New Fingerprint",
+    hostKeyAppendBtn: "Trust & Add",
+    hostKeyReplaceBtn: "Replace Old Key",
+    hostKeyAppendHint: "Keep existing key(s) and add this one (best for shared IP:Port)",
+    hostKeyReplaceHint: "Remove old key(s) for this host and keep only the new one",
+    clearHopTip: "Clear current hop",
+    deleteHopLockedTip: "Delete downstream hop first",
     settingsBackupLabel: "Backup",
     exportAllBtn: "Export All",
     importAllBtn: "Import All",
@@ -454,6 +492,16 @@ document.addEventListener("alpine:init", () => {
     importAllPreview: null,
     importAllBusy: false,
     importAllError: "",
+    hostKeyModal: null,
+    hostKeyQueue: [],
+    seenHostKeyTokens: {},
+    hostKeyBusy: false,
+    hostKeyError: "",
+    knownHostsOpen: false,
+    knownHosts: [],
+    knownHostsLoading: false,
+    knownHostsSearch: "",
+    knownHostsError: "",
     systemPrefersDark: window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)").matches : true,
 
     async init() {
@@ -694,6 +742,12 @@ document.addEventListener("alpine:init", () => {
         [snap.id]: this.normalizeTunnelStatus(snap.id, snap),
       };
       this.recomputeRunningCount();
+      if (snap.hostKeyMismatch && snap.hostKeyMismatch.token) {
+        this.enqueueHostKeyMismatch(snap.hostKeyMismatch, {
+          type: "connect",
+          tunnelId: snap.id,
+        });
+      }
     },
 
     applyGlobalStatus(gs) {
@@ -701,6 +755,12 @@ document.addEventListener("alpine:init", () => {
         const normalized = {};
         for (const [id, snap] of Object.entries(gs.tunnels)) {
           normalized[id] = this.normalizeTunnelStatus(id, snap);
+          if (snap && snap.hostKeyMismatch && snap.hostKeyMismatch.token) {
+            this.enqueueHostKeyMismatch(snap.hostKeyMismatch, {
+              type: "connect",
+              tunnelId: id,
+            });
+          }
         }
         this.tunnelStatuses = normalized;
       }
@@ -1358,12 +1418,36 @@ document.addEventListener("alpine:init", () => {
     },
 
     removeHop(index) {
-      if (this.isLocked || this.activeTunnel.hops.length <= 1) return;
-      const removed = this.activeTunnel.hops[index];
+      const hops = this.activeTunnel && this.activeTunnel.hops;
+      if (this.isLocked || !hops || index < 0 || index >= hops.length) return;
+      // 存在多级跳板时锁定上级跳板删除按钮，仅允许删除最后一级；仅剩 1 个跳板时重置为空白跳板
+      if (hops.length > 1 && index < hops.length - 1) return;
+
+      const removed = hops[index];
       if (removed && removed.id) {
         this.clearHopProbe(removed.id);
+        if (this.pwdVisible && this.pwdVisible[removed.id]) {
+          const nextVis = { ...this.pwdVisible };
+          delete nextVis[removed.id];
+          this.pwdVisible = nextVis;
+        }
       }
-      this.activeTunnel.hops.splice(index, 1);
+      if (this.hostPickerHopIndex === index) {
+        this.closeHostPicker();
+      } else if (this.hostPickerHopIndex !== null && this.hostPickerHopIndex > index) {
+        this.hostPickerHopIndex--;
+      }
+      if (this.aliasModalHopIndex === index) {
+        this.aliasModalHopIndex = null;
+      } else if (this.aliasModalHopIndex !== null && this.aliasModalHopIndex > index) {
+        this.aliasModalHopIndex--;
+      }
+
+      if (hops.length === 1) {
+        hops.splice(0, 1, this.createEmptyHop(1));
+      } else {
+        hops.splice(index, 1);
+      }
       this.scheduleSave();
     },
 
@@ -1483,6 +1567,13 @@ document.addEventListener("alpine:init", () => {
             [targetHop.id]: { status: "error", latencyMs: -1, errorMsg, timer: null },
           };
           this.showStatusNotice(errorMsg, 5000);
+          if (res && res.host_key_mismatch && res.host_key_mismatch.token) {
+            this.enqueueHostKeyMismatch(res.host_key_mismatch, {
+              type: "probe",
+              tunnelId: this.activeTunnel.id,
+              hopIndex: idx,
+            });
+          }
         }
       } catch (err) {
         const errorMsg = String(err || "Probe failed.");
@@ -2052,6 +2143,12 @@ document.addEventListener("alpine:init", () => {
         return;
       }
 
+      await this.connectTunnelById(tid);
+    },
+
+    async connectTunnelById(tid) {
+      if (!tid || !window.go || !window.go.main || !window.go.main.App) return;
+      this.clearLocalDropped(tid);
       if (this.saveTimer) {
         clearTimeout(this.saveTimer);
         this.saveTimer = null;
@@ -2268,6 +2365,114 @@ document.addEventListener("alpine:init", () => {
         this.bindReportModal = this.bindReportQueue.shift();
       } else {
         this.bindReportModal = null;
+      }
+    },
+
+    enqueueHostKeyMismatch(info, retry) {
+      if (!info || !info.token) return;
+      if (this.seenHostKeyTokens[info.token]) return;
+      this.seenHostKeyTokens = { ...this.seenHostKeyTokens, [info.token]: true };
+
+      const item = { info, retry: retry || null };
+      if (!this.hostKeyModal) {
+        this.hostKeyModal = item;
+        this.hostKeyError = "";
+      } else {
+        this.hostKeyQueue.push(item);
+      }
+    },
+
+    closeHostKeyModal() {
+      if (this.hostKeyBusy) return;
+      this.hostKeyError = "";
+      if (this.hostKeyQueue.length > 0) {
+        this.hostKeyModal = this.hostKeyQueue.shift();
+      } else {
+        this.hostKeyModal = null;
+      }
+    },
+
+    async resolveHostKeyMismatch(mode) {
+      if (this.hostKeyBusy || !this.hostKeyModal || !this.hostKeyModal.info) return;
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.ResolveHostKeyMismatch) return;
+
+      const current = this.hostKeyModal;
+      const token = current.info.token;
+      const hostLabel = current.info.host || "";
+      this.hostKeyBusy = true;
+      this.hostKeyError = "";
+      try {
+        await window.go.main.App.ResolveHostKeyMismatch(token, mode);
+        this.hostKeyBusy = false;
+        this.closeHostKeyModal();
+        this.showStatusNotice(
+          mode === "replace"
+            ? `Replaced SSH host key for ${hostLabel}. Retrying...`
+            : `Trusted additional SSH host key for ${hostLabel}. Retrying...`,
+          4500
+        );
+        const retry = current.retry;
+        if (retry && retry.type === "connect" && retry.tunnelId) {
+          this.connectTunnelById(retry.tunnelId);
+        } else if (retry && retry.type === "probe" && this.activeTunnel && this.activeTunnel.id === retry.tunnelId) {
+          this.probeHop(retry.hopIndex);
+        }
+      } catch (err) {
+        this.hostKeyError = String(err || "Failed to update known_hosts");
+        this.hostKeyBusy = false;
+      }
+    },
+
+    get filteredKnownHosts() {
+      const list = Array.isArray(this.knownHosts) ? this.knownHosts : [];
+      const q = (this.knownHostsSearch || "").trim().toLowerCase();
+      if (!q) return list;
+      return list.filter((item) => {
+        const hay = `${item.host || ""} ${item.key_type || ""} ${item.fingerprint || ""}`.toLowerCase();
+        return hay.includes(q);
+      });
+    },
+
+    async openKnownHostsManager() {
+      this.settingsOpen = false;
+      this.tunnelMenuOpen = false;
+      this.closeHostPicker();
+      this.knownHostsSearch = "";
+      this.knownHostsError = "";
+      this.knownHostsOpen = true;
+      await this.refreshKnownHosts();
+    },
+
+    closeKnownHostsManager() {
+      this.knownHostsOpen = false;
+      this.knownHostsSearch = "";
+      this.knownHostsError = "";
+    },
+
+    async refreshKnownHosts() {
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.ListKnownHosts) return;
+      this.knownHostsLoading = true;
+      this.knownHostsError = "";
+      try {
+        const list = await window.go.main.App.ListKnownHosts();
+        this.knownHosts = Array.isArray(list) ? list : [];
+      } catch (err) {
+        this.knownHostsError = String(err || this.t("knownHostsLoadError"));
+      } finally {
+        this.knownHostsLoading = false;
+      }
+    },
+
+    async deleteKnownHostEntry(entry) {
+      if (!entry || !entry.host) return;
+      if (!window.go || !window.go.main || !window.go.main.App || !window.go.main.App.DeleteKnownHost) return;
+      this.knownHostsError = "";
+      try {
+        await window.go.main.App.DeleteKnownHost(entry.host, entry.fingerprint || "");
+        await this.refreshKnownHosts();
+        this.showStatusNotice(`Removed known_hosts entry for ${entry.host}.`, 3500);
+      } catch (err) {
+        this.knownHostsError = String(err || "Failed to delete known_hosts entry");
       }
     },
 

@@ -202,8 +202,8 @@
               </div>
             </div>
 
-            <!-- 底部入口：管理已存节点 -->
-            <div class="border-t border-slate-200/75 pt-2 dark:border-white/[0.06]">
+            <!-- 底部入口：管理已存节点与已知主机指纹 -->
+            <div class="space-y-1.5 border-t border-slate-200/75 pt-2 dark:border-white/[0.06]">
               <button
                 type="button"
                 @click="openHostManager()"
@@ -219,6 +219,20 @@
                   <span x-text="t('manageSavedHostsBtn')"></span>
                 </span>
                 <span class="font-mono-code tabular-nums rounded bg-slate-200/90 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-white/10 dark:text-slate-300" x-text="(config.saved_hosts || []).length"></span>
+              </button>
+
+              <button
+                type="button"
+                @click="openKnownHostsManager()"
+                class="flex w-full cursor-pointer items-center justify-between rounded-lg bg-slate-100/80 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-indigo-50 hover:text-indigo-700 dark:bg-white/[0.05] dark:text-slate-200 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200"
+              >
+                <span class="flex items-center gap-1.5">
+                  <svg class="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                    <path d="M9 12l2 2 4-4"></path>
+                  </svg>
+                  <span x-text="t('manageKnownHostsBtn')"></span>
+                </span>
               </button>
             </div>
 
@@ -856,9 +870,9 @@
                 <button
                   type="button"
                   @click="removeHop(idx)"
-                  :disabled="isLocked || activeTunnel.hops.length <= 1"
-                  :title="t('deleteHop')"
-                  :aria-label="t('deleteHop')"
+                  :disabled="isLocked || idx < activeTunnel.hops.length - 1"
+                  :title="idx < activeTunnel.hops.length - 1 ? t('deleteHopLockedTip') : (activeTunnel.hops.length === 1 ? t('clearHopTip') : t('deleteHop'))"
+                  :aria-label="idx < activeTunnel.hops.length - 1 ? t('deleteHopLockedTip') : (activeTunnel.hops.length === 1 ? t('clearHopTip') : t('deleteHop'))"
                   class="flex h-6 w-[19px] cursor-pointer items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-rose-500/15 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                 >
                   <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -2014,6 +2028,187 @@
             ></button>
           </div>
         </div>
+    </div>
+    </template>
+
+    <!-- SSH 主机指纹冲突确认模态框（懒挂载） -->
+    <template x-if="hostKeyModal !== null && hostKeyModal.info">
+    <div
+      role="dialog"
+      aria-modal="true"
+      @keydown.escape.window="if (hostKeyModal !== null && !hostKeyBusy) closeHostKeyModal()"
+      @click.self="if (!hostKeyBusy) closeHostKeyModal()"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-3 backdrop-blur-sm dark:bg-black/70"
+    >
+      <div class="modal-surface flex max-h-[85vh] w-full max-w-[336px] flex-col overflow-hidden rounded-2xl p-4 space-y-2.5">
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-300">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 9v4"></path>
+                <path d="M12 17h.01"></path>
+                <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"></path>
+              </svg>
+            </span>
+            <div class="min-w-0">
+              <h2 class="truncate text-xs font-semibold text-slate-800 dark:text-white" x-text="t('hostKeyMismatchTitle')"></h2>
+              <div class="font-mono-code truncate text-[10px] text-slate-500 dark:text-slate-400">
+                <span x-show="hostKeyModal.info.hop_index > 0" x-text="t('hostKeyHopLabel', { index: hostKeyModal.info.hop_index }) + ' · '"></span>
+                <span x-text="hostKeyModal.info.host"></span>
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            @click="closeHostKeyModal()"
+            :disabled="hostKeyBusy"
+            :title="t('cancelBtn')"
+            :aria-label="t('cancelBtn')"
+            class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/75 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/10 dark:hover:text-white"
+          >
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M18 6L6 18M6 6l12 12"></path>
+            </svg>
+          </button>
+        </div>
+
+        <div class="rounded-xl border border-slate-200/90 bg-slate-50/80 px-2.5 py-2 text-[10.5px] leading-relaxed text-slate-600 dark:border-white/[0.08] dark:bg-slate-950/55 dark:text-slate-300" x-text="t('hostKeyMismatchWarn')"></div>
+
+        <div class="custom-scroll min-h-0 flex-1 space-y-2 overflow-y-auto pr-1 text-[10.5px]">
+          <div class="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-white/[0.06] dark:bg-slate-950/50">
+            <span class="shrink-0 text-slate-500 dark:text-slate-400" x-text="t('hostKeyTypeLabel')"></span>
+            <span class="font-mono-code truncate font-medium text-slate-700 dark:text-slate-200" x-text="hostKeyModal.info.key_type || '-'"></span>
+          </div>
+
+          <div class="rounded-xl border border-slate-200/90 bg-slate-50/80 px-2.5 py-2 space-y-1 dark:border-white/[0.08] dark:bg-slate-950/55">
+            <div class="text-[10px] font-medium text-slate-500 dark:text-slate-400" x-text="t('hostKeyExistingLabel', { count: (hostKeyModal.info.existing_fingerprints || []).length })"></div>
+            <template x-for="fp in (hostKeyModal.info.existing_fingerprints || [])" :key="fp">
+              <div class="font-mono-code break-all rounded bg-slate-200/80 px-2 py-1 text-[10px] text-slate-700 dark:bg-white/[0.06] dark:text-slate-300" x-text="fp"></div>
+            </template>
+          </div>
+
+          <div class="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-2 space-y-1 dark:border-emerald-400/30 dark:bg-emerald-500/15">
+            <div class="text-[10px] font-medium text-emerald-700 dark:text-emerald-300" x-text="t('hostKeyNewLabel')"></div>
+            <div class="font-mono-code break-all rounded bg-white/90 px-2 py-1 text-[10px] text-emerald-800 dark:bg-slate-950/60 dark:text-emerald-200" x-text="hostKeyModal.info.got_fingerprint"></div>
+          </div>
+        </div>
+
+        <div
+          x-show="hostKeyError"
+          class="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 break-words dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
+          x-text="hostKeyError"
+        ></div>
+
+        <div class="space-y-1.5 pt-0.5">
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              @click="resolveHostKeyMismatch('append')"
+              :disabled="hostKeyBusy"
+              :title="t('hostKeyAppendHint')"
+              class="flex cursor-pointer items-center justify-center rounded-xl bg-indigo-600 px-2.5 py-2 text-[11px] font-semibold text-white shadow-sm transition-all hover:bg-indigo-500 disabled:cursor-wait disabled:opacity-50 dark:bg-gradient-to-r dark:from-indigo-600 dark:to-indigo-500 dark:hover:brightness-110"
+              x-text="t('hostKeyAppendBtn')"
+            ></button>
+            <button
+              type="button"
+              @click="resolveHostKeyMismatch('replace')"
+              :disabled="hostKeyBusy"
+              :title="t('hostKeyReplaceHint')"
+              class="flex cursor-pointer items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:cursor-wait disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25"
+              x-text="t('hostKeyReplaceBtn')"
+            ></button>
+          </div>
+          <button
+            type="button"
+            @click="closeHostKeyModal()"
+            :disabled="hostKeyBusy"
+            class="w-full cursor-pointer rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700 ring-1 ring-slate-200 transition-colors hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-white/10 dark:hover:bg-slate-700"
+            x-text="t('cancelBtn')"
+          ></button>
+        </div>
+      </div>
+    </div>
+    </template>
+
+    <!-- 已知主机指纹管理模态框（懒挂载） -->
+    <template x-if="knownHostsOpen">
+    <div
+      role="dialog"
+      aria-modal="true"
+      @keydown.escape.window="if (knownHostsOpen) closeKnownHostsManager()"
+      @click.self="closeKnownHostsManager()"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-3 backdrop-blur-sm dark:bg-black/70"
+    >
+      <div class="modal-surface flex max-h-[85vh] w-full max-w-[352px] flex-col overflow-hidden rounded-2xl">
+        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 px-3.5 py-2.5 dark:border-white/[0.08]">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <h2 class="truncate text-xs font-semibold text-slate-800 dark:text-white" x-text="t('knownHostsTitle')"></h2>
+            <span class="font-mono-code shrink-0 rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-white/10 dark:text-slate-300" x-text="(knownHosts || []).length"></span>
+          </div>
+          <button
+            type="button"
+            @click="closeKnownHostsManager()"
+            :title="t('cancelBtn')"
+            :aria-label="t('cancelBtn')"
+            class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/75 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-white"
+          >
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M18 6L6 18M6 6l12 12"></path>
+            </svg>
+          </button>
+        </div>
+
+        <div x-show="(knownHosts || []).length > 3" class="shrink-0 border-b border-slate-200/70 px-3 py-2 dark:border-white/[0.06]">
+          <input
+            type="text"
+            x-model="knownHostsSearch"
+            :placeholder="t('knownHostsSearchPlaceholder')"
+            class="hop-input w-full rounded-lg px-2.5 py-1 text-[11px]"
+          />
+        </div>
+
+        <div x-show="knownHostsError" class="px-2.5 pt-2">
+          <div
+            class="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 break-words dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
+            x-text="knownHostsError"
+          ></div>
+        </div>
+
+        <div class="custom-scroll flex-1 overflow-y-auto p-2.5 space-y-1.5">
+          <template x-if="!knownHostsLoading && (knownHosts || []).length === 0">
+            <div class="py-8 text-center text-xs text-slate-500 dark:text-slate-400" x-text="t('knownHostsEmpty')"></div>
+          </template>
+
+          <template x-if="!knownHostsLoading && (knownHosts || []).length > 0 && filteredKnownHosts.length === 0">
+            <div class="py-6 text-center text-xs text-slate-500 dark:text-slate-400" x-text="t('knownHostsNoMatch')"></div>
+          </template>
+
+          <template x-for="entry in filteredKnownHosts" :key="`${entry.host}-${entry.fingerprint}`">
+            <div class="flex items-start justify-between gap-2 rounded-xl border border-slate-200/90 bg-slate-50/70 px-2.5 py-2 transition-colors hover:border-indigo-300/80 dark:border-white/[0.08] dark:bg-slate-950/55 dark:hover:border-indigo-400/35">
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="flex items-center gap-1.5">
+                  <span class="font-mono-code truncate text-[11px] font-semibold text-slate-800 dark:text-slate-100" x-text="entry.host"></span>
+                  <span class="shrink-0 rounded bg-slate-200/80 px-1 py-0.5 text-[9px] font-medium text-slate-600 dark:bg-white/[0.08] dark:text-slate-400" x-text="entry.key_type"></span>
+                </div>
+                <div class="font-mono-code break-all text-[10px] text-slate-500 dark:text-slate-400" x-text="entry.fingerprint"></div>
+              </div>
+              <button
+                type="button"
+                @click="deleteKnownHostEntry(entry)"
+                :title="t('knownHostsDeleteTip')"
+                :aria-label="t('knownHostsDeleteTip')"
+                class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-500/15 hover:text-rose-600 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+              >
+                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 6h18"></path>
+                  <path d="M8 6V4h8v2"></path>
+                  <path d="M19 6l-1 14H6L5 6"></path>
+                </svg>
+              </button>
+            </div>
+          </template>
+        </div>
+      </div>
     </div>
     </template>
   </div>

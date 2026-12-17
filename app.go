@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/energye/systray"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"golang.org/x/crypto/ssh"
 
 	"hopsock/internal/config"
 	"hopsock/internal/proxy"
@@ -52,10 +55,11 @@ type TunnelStatus struct {
 	ListenPort int               `json:"listenPort"`
 	Protocol   string            `json:"protocol"`
 	Summary    string            `json:"summary"`
-	LastError  string            `json:"lastError"`
-	LatencyMs  int64             `json:"latencyMs"`
-	BindReport *proxy.BindReport `json:"bindReport,omitempty"`
-	Logs       []LogEntry        `json:"logs"`
+	LastError       string               `json:"lastError"`
+	LatencyMs       int64                `json:"latencyMs"`
+	BindReport      *proxy.BindReport    `json:"bindReport,omitempty"`
+	HostKeyMismatch *HostKeyMismatchInfo `json:"hostKeyMismatch,omitempty"`
+	Logs            []LogEntry           `json:"logs"`
 }
 
 // GlobalStatus 汇总所有隧道状态与运行计数。
@@ -68,9 +72,34 @@ type GlobalStatus struct {
 
 // ProbeResult 描述单次链式 SSH 拨测结果。
 type ProbeResult struct {
-	Success   bool   `json:"success"`
-	LatencyMs int64  `json:"latency_ms"`
-	ErrorMsg  string `json:"error_msg"`
+	Success         bool                 `json:"success"`
+	LatencyMs       int64                `json:"latency_ms"`
+	ErrorMsg        string               `json:"error_msg"`
+	HostKeyMismatch *HostKeyMismatchInfo `json:"host_key_mismatch,omitempty"`
+}
+
+// HostKeyMismatchInfo 描述可供前端弹窗确认的 SSH 主机指纹冲突只读摘要。
+type HostKeyMismatchInfo struct {
+	Token                string   `json:"token"`
+	HopIndex             int      `json:"hop_index"`
+	Host                 string   `json:"host"`
+	NormalizedHost       string   `json:"normalized_host"`
+	KeyType              string   `json:"key_type"`
+	GotFingerprint       string   `json:"got_fingerprint"`
+	ExistingFingerprints []string `json:"existing_fingerprints"`
+	TunnelID             string   `json:"tunnel_id,omitempty"`
+	TunnelName           string   `json:"tunnel_name,omitempty"`
+}
+
+type pendingHostKey struct {
+	host           string
+	normalizedHost string
+	keyType        string
+	fingerprint    string
+	key            ssh.PublicKey
+	knownHostsPath string
+	tunnelID       string
+	expiresAt      time.Time
 }
 
 // ImportAllPreview 描述全局配置导入前的预览摘要信息。
@@ -93,10 +122,11 @@ type TunnelInstance struct {
 	listenPort   int
 	protocol     string
 	summary      string
-	lastError    string
-	latencyMs    int64
-	bindReport   *proxy.BindReport
-	logs         []LogEntry
+	lastError       string
+	latencyMs       int64
+	bindReport      *proxy.BindReport
+	hostKeyMismatch *HostKeyMismatchInfo
+	logs            []LogEntry
 	chain        *sshchain.Chain
 	listeners    []net.Listener
 	proxySrv     *proxy.Server
@@ -126,23 +156,30 @@ func (inst *TunnelInstance) snapshotLocked() TunnelStatus {
 		r.Failed = append([]proxy.BindError(nil), inst.bindReport.Failed...)
 		reportCopy = &r
 	}
+	var mismatchCopy *HostKeyMismatchInfo
+	if inst.hostKeyMismatch != nil {
+		m := *inst.hostKeyMismatch
+		m.ExistingFingerprints = append([]string(nil), inst.hostKeyMismatch.ExistingFingerprints...)
+		mismatchCopy = &m
+	}
 	running := inst.state == StateConnected
 	dropped := inst.isDropped && inst.state == StateError
 	return TunnelStatus{
-		ID:         inst.id,
-		Name:       inst.name,
-		State:      inst.state,
-		Running:    running,
-		IsDropped:  dropped,
-		HopCount:   inst.hopCount,
-		ListenAddr: inst.listenAddr,
-		ListenPort: inst.listenPort,
-		Protocol:   inst.protocol,
-		Summary:    inst.summary,
-		LastError:  inst.lastError,
-		LatencyMs:  inst.latencyMs,
-		BindReport: reportCopy,
-		Logs:       logsCopy,
+		ID:              inst.id,
+		Name:            inst.name,
+		State:           inst.state,
+		Running:         running,
+		IsDropped:       dropped,
+		HopCount:        inst.hopCount,
+		ListenAddr:      inst.listenAddr,
+		ListenPort:      inst.listenPort,
+		Protocol:        inst.protocol,
+		Summary:         inst.summary,
+		LastError:       inst.lastError,
+		LatencyMs:       inst.latencyMs,
+		BindReport:      reportCopy,
+		HostKeyMismatch: mismatchCopy,
+		Logs:            logsCopy,
 	}
 }
 
@@ -178,6 +215,7 @@ type App struct {
 	releaseLockOnce   sync.Once
 	pendingImport     *config.GlobalExportFile
 	pendingImportFile string
+	pendingHostKeys   map[string]pendingHostKey
 }
 
 // SetInstanceLockRelease 注册单实例锁释放回调，供自更新重启新进程前提前释放互斥锁。
@@ -965,6 +1003,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	inst.protocol = string(target.Protocol)
 	inst.lastError = ""
 	inst.latencyMs = -1
+	inst.hostKeyMismatch = nil
 	inst.summary = fmt.Sprintf("Dialing %d-hop SSH chain...", len(target.Hops))
 	connectingSnap := inst.snapshotLocked()
 	inst.mu.Unlock()
@@ -992,6 +1031,12 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	cancelDial()
 
 	if err != nil {
+		var mismatchInfo *HostKeyMismatchInfo
+		var mismatchErr *sshchain.HostKeyMismatchError
+		if errors.As(err, &mismatchErr) {
+			mismatchInfo = a.registerPendingHostKey(mismatchErr, target.ID, displayName)
+		}
+
 		var toClose []net.Listener
 		inst.mu.Lock()
 		toClose = inst.listeners
@@ -1008,6 +1053,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 		inst.lastError = err.Error()
 		inst.summary = err.Error()
 		inst.bindReport = nil
+		inst.hostKeyMismatch = mismatchInfo
 		snap := inst.snapshotLocked()
 		inst.mu.Unlock()
 
@@ -1091,6 +1137,7 @@ func (a *App) connectSingleTunnel(target config.TunnelConfig) (TunnelStatus, err
 	inst.listenPort = target.ListenPort
 	inst.protocol = string(target.Protocol)
 	inst.lastError = ""
+	inst.hostKeyMismatch = nil
 	if report.Status == "partial" {
 		inst.summary = fmt.Sprintf("Partially bound (%d/%d) · %d hop(s) · %s", len(report.Succeeded), len(report.Succeeded)+len(report.Failed), inst.hopCount, inst.listenAddr)
 	} else {
@@ -1194,6 +1241,11 @@ func (a *App) TestHopConnectivity(hops []config.HopConfig, targetIndex int) (*Pr
 	a.mu.Unlock()
 
 	if err != nil {
+		var mismatchInfo *HostKeyMismatchInfo
+		var mismatchErr *sshchain.HostKeyMismatchError
+		if errors.As(err, &mismatchErr) {
+			mismatchInfo = a.registerPendingHostKey(mismatchErr, activeID, "")
+		}
 		msg := err.Error()
 		logMsg := fmt.Sprintf("[ERROR] Probe hop #%d (%s) failed: %s", targetIndex+1, probeAddr, logReason)
 		if activeInst != nil {
@@ -1202,9 +1254,10 @@ func (a *App) TestHopConnectivity(hops []config.HopConfig, targetIndex int) (*Pr
 			a.appendGlobalLog("error", logMsg)
 		}
 		return &ProbeResult{
-			Success:   false,
-			LatencyMs: -1,
-			ErrorMsg:  msg,
+			Success:         false,
+			LatencyMs:       -1,
+			ErrorMsg:        msg,
+			HostKeyMismatch: mismatchInfo,
 		}, nil
 	}
 
@@ -1324,6 +1377,7 @@ func (a *App) AcknowledgeTunnelDrop(tunnelID string) TunnelStatus {
 		inst.state = StateDisconnected
 		inst.lastError = ""
 		inst.latencyMs = -1
+		inst.hostKeyMismatch = nil
 		inst.summary = "Disconnected."
 	}
 	snap := inst.snapshotLocked()
@@ -1528,4 +1582,162 @@ func (a *App) emitBindReport(report proxy.BindReport) {
 		return
 	}
 	runtime.EventsEmit(a.ctx, "tunnel:bind-report", report)
+}
+
+func (a *App) registerPendingHostKey(mismatch *sshchain.HostKeyMismatchError, tunnelID, tunnelName string) *HostKeyMismatchInfo {
+	if mismatch == nil || mismatch.Key == nil {
+		return nil
+	}
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return nil
+	}
+	token := hex.EncodeToString(raw[:])
+	now := time.Now()
+
+	existing := append([]string(nil), mismatch.ExistingFingerprints...)
+	normHost := mismatch.NormalizedHost
+	if normHost == "" {
+		normHost = mismatch.Host
+	}
+
+	a.mu.Lock()
+	if a.pendingHostKeys == nil {
+		a.pendingHostKeys = make(map[string]pendingHostKey)
+	}
+	for k, v := range a.pendingHostKeys {
+		if now.After(v.expiresAt) {
+			delete(a.pendingHostKeys, k)
+		}
+	}
+	for len(a.pendingHostKeys) >= 32 {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, v := range a.pendingHostKeys {
+			if oldestKey == "" || v.expiresAt.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = v.expiresAt
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(a.pendingHostKeys, oldestKey)
+	}
+	a.pendingHostKeys[token] = pendingHostKey{
+		host:           mismatch.Host,
+		normalizedHost: normHost,
+		keyType:        mismatch.KeyType,
+		fingerprint:    mismatch.GotFingerprint,
+		key:            mismatch.Key,
+		knownHostsPath: mismatch.KnownHostsPath,
+		tunnelID:       tunnelID,
+		expiresAt:      now.Add(5 * time.Minute),
+	}
+	a.mu.Unlock()
+
+	return &HostKeyMismatchInfo{
+		Token:                token,
+		HopIndex:             mismatch.HopIndex,
+		Host:                 mismatch.Host,
+		NormalizedHost:       normHost,
+		KeyType:              mismatch.KeyType,
+		GotFingerprint:       mismatch.GotFingerprint,
+		ExistingFingerprints: existing,
+		TunnelID:             tunnelID,
+		TunnelName:           tunnelName,
+	}
+}
+
+// ResolveHostKeyMismatch 按操作者确认的模式（append 共存 或 replace 替换）处理待确认的主机指纹冲突。
+func (a *App) ResolveHostKeyMismatch(token, mode string) error {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "append" && mode != "replace" {
+		return fmt.Errorf("invalid host key resolution mode: %q", mode)
+	}
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return errors.New("host key confirmation token is required")
+	}
+
+	a.mu.Lock()
+	entry, ok := a.pendingHostKeys[token]
+	if ok {
+		delete(a.pendingHostKeys, token)
+	}
+	inst := a.instances[entry.tunnelID]
+	a.mu.Unlock()
+
+	if !ok || entry.key == nil {
+		return errors.New("host key confirmation request not found or already used")
+	}
+	if time.Now().After(entry.expiresAt) {
+		return errors.New("host key confirmation request expired; please retry connection")
+	}
+
+	khPath := entry.knownHostsPath
+	if khPath == "" {
+		var err error
+		khPath, err = sshchain.KnownHostsPath()
+		if err != nil {
+			return err
+		}
+	}
+
+	if mode == "append" {
+		if err := sshchain.AppendKnownHostKey(khPath, entry.normalizedHost, entry.key); err != nil {
+			return err
+		}
+	} else {
+		if err := sshchain.ReplaceKnownHostKey(khPath, entry.normalizedHost, entry.key); err != nil {
+			return err
+		}
+	}
+
+	if inst != nil {
+		inst.mu.Lock()
+		if inst.hostKeyMismatch != nil && inst.hostKeyMismatch.Token == token {
+			inst.hostKeyMismatch = nil
+		}
+		inst.mu.Unlock()
+	}
+
+	var logMsg string
+	if mode == "append" {
+		logMsg = fmt.Sprintf("[WARN] Trusted additional SSH host key for %s (%s); coexists with existing fingerprint(s).", entry.host, entry.fingerprint)
+	} else {
+		logMsg = fmt.Sprintf("[WARN] Replaced SSH host key for %s with %s (old record(s) removed).", entry.host, entry.fingerprint)
+	}
+	if inst != nil {
+		a.appendTunnelLog(inst, "warn", logMsg)
+	} else {
+		a.appendGlobalLog("warn", logMsg)
+	}
+	return nil
+}
+
+// ListKnownHosts 返回 ~/.hopsock/known_hosts 中已钉选的主机指纹列表。
+func (a *App) ListKnownHosts() ([]sshchain.KnownHostEntry, error) {
+	path, err := sshchain.KnownHostsPath()
+	if err != nil {
+		return nil, err
+	}
+	return sshchain.ListKnownHosts(path)
+}
+
+// DeleteKnownHost 从 ~/.hopsock/known_hosts 中移除指定主机（及可选指纹）的记录。
+func (a *App) DeleteKnownHost(host, fingerprint string) error {
+	path, err := sshchain.KnownHostsPath()
+	if err != nil {
+		return err
+	}
+	if err := sshchain.RemoveKnownHostKey(path, host, fingerprint); err != nil {
+		return err
+	}
+	if strings.TrimSpace(fingerprint) != "" {
+		a.appendGlobalLog("info", fmt.Sprintf("[INFO] Removed known_hosts entry for %s (%s).", strings.TrimSpace(host), strings.TrimSpace(fingerprint)))
+	} else {
+		a.appendGlobalLog("info", fmt.Sprintf("[INFO] Removed all known_hosts entries for %s.", strings.TrimSpace(host)))
+	}
+	return nil
 }

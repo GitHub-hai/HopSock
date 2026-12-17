@@ -136,6 +136,10 @@ func Connect(ctx context.Context, hops []config.HopConfig, opts Options) (*Chain
 			_ = rawConn.Close()
 			cleanupEstablished()
 			cancel()
+			var mismatchErr *HostKeyMismatchError
+			if errors.As(err, &mismatchErr) {
+				mismatchErr.HopIndex = hopIdx
+			}
 			return nil, fmt.Errorf("hop #%d (%s) SSH handshake/auth failed: %w", hopIdx, addr, err)
 		}
 
@@ -502,6 +506,10 @@ func ProbeWithLogReason(ctx context.Context, hops []config.HopConfig, dialTimeou
 		dialCancel()
 		if err != nil {
 			_ = rawConn.Close()
+			var mismatchErr *HostKeyMismatchError
+			if errors.As(err, &mismatchErr) {
+				mismatchErr.HopIndex = hopIdx
+			}
 			uiErr, logReason := formatProbeErrors(hopIdx, addr, "ssh", err)
 			return -1, logReason, uiErr
 		}
@@ -516,6 +524,14 @@ func ProbeWithLogReason(ctx context.Context, hops []config.HopConfig, dialTimeou
 
 	return time.Since(start).Milliseconds(), "", nil
 }
+
+type probeWrappedError struct {
+	msg string
+	err error
+}
+
+func (e *probeWrappedError) Error() string { return e.msg }
+func (e *probeWrappedError) Unwrap() error { return e.err }
 
 func formatProbeErrors(hopIdx int, addr, stage string, err error) (error, string) {
 	if err == nil {
@@ -534,7 +550,10 @@ func formatProbeErrors(hopIdx int, addr, stage string, err error) (error, string
 	if stage == "ssh" {
 		var mismatchErr *HostKeyMismatchError
 		if errors.As(err, &mismatchErr) {
-			return fmt.Errorf("Hop #%d (%s) host key mismatch (possible MITM)", hopIdx, addr), "ssh host key mismatch (possible MITM)"
+			return &probeWrappedError{
+				msg: fmt.Sprintf("Hop #%d (%s) host key mismatch (possible MITM)", hopIdx, addr),
+				err: mismatchErr,
+			}, "ssh host key mismatch (possible MITM)"
 		}
 		if strings.Contains(lower, "unable to authenticate") || strings.Contains(lower, "permission denied") || strings.Contains(lower, "no supported methods remain") {
 			return fmt.Errorf("Hop #%d (%s) authentication failed", hopIdx, addr), "ssh authentication failed"

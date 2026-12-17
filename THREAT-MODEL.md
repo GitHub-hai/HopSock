@@ -43,7 +43,7 @@ Test files (`*_test.go`), local config (`~/.hopsock/`), and `build/bin/` do not 
 - reached by: P1, P5
 - input: Remote SSH server host key, handshake frames, keepalive responses, and operator-supplied `HopConfig`.
 - invariants:
-  - I1 Every hop verifies the server host key against `~/.hopsock/known_hosts` via TOFU and aborts on key mismatch. Enforced: `internal/sshchain/knownhosts.go` `NewTOFUHostKeyCallback` and `internal/sshchain/chain.go` `Connect` / `ProbeWithLogReason`.
+  - I1 Every hop verifies the server host key against `~/.hopsock/known_hosts` via TOFU and aborts on key mismatch. Operator-approved coexist (`append`) or `replace` updates use one-time backend-cached confirmation tokens (`ResolveHostKeyMismatch`) without exposing raw key material to untrusted callers, and `~/.hopsock/known_hosts` entries can be inspected/removed via `ListKnownHosts` / `DeleteKnownHost`. Enforced: `internal/sshchain/knownhosts.go` `NewTOFUHostKeyCallback` / `AppendKnownHostKey` / `ReplaceKnownHostKey`, `internal/sshchain/chain.go` `Connect` / `ProbeWithLogReason`, `app.go` `ResolveHostKeyMismatch`.
   - I2 Failed or cancelled multi-hop connections close all established `ssh.Client` and raw connections in reverse order. Enforced: `internal/sshchain/chain.go` `closeHopsReverse`.
   - I3 Dial and handshake phases enforce bounded timeouts (`DialTimeout`, `handshakeSSH`). Enforced: `internal/sshchain/chain.go` `handshakeSSH`.
 - sinks: `ssh.NewClientConn`, `client.Dial`.
