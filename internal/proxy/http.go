@@ -42,6 +42,18 @@ func newChanListener(addr net.Addr) *chanListener {
 }
 
 func (l *chanListener) Enqueue(c net.Conn) bool {
+	select {
+	case <-l.closed:
+		return false
+	default:
+	}
+	select {
+	case <-l.closed:
+		return false
+	case l.ch <- c:
+		return true
+	default:
+	}
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	select {
@@ -77,18 +89,19 @@ func (l *chanListener) Addr() net.Addr {
 	return l.addr
 }
 
-func newHTTPHandler(baseCtx context.Context, dial DialFunc, onLog LogFunc, auth ProxyAuth) http.Handler {
+func newHTTPHandler(baseCtx context.Context, dial DialFunc, onLog LogFunc, auth ProxyAuth) (http.Handler, *http.Transport) {
 	transport := &http.Transport{
 		DialContext:           dial,
 		ForceAttemptHTTP2:     false,
 		DisableCompression:    true,
 		MaxIdleConns:          64,
+		MaxIdleConnsPerHost:   16,
 		IdleConnTimeout:       60 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if auth.Enabled() && !checkHTTPProxyAuth(r.Header.Get("Proxy-Authorization"), auth) {
 			w.Header().Set("Proxy-Authenticate", `Basic realm="HopSock"`)
 			http.Error(w, "Proxy Authentication Required", http.StatusProxyAuthRequired)
@@ -100,6 +113,7 @@ func newHTTPHandler(baseCtx context.Context, dial DialFunc, onLog LogFunc, auth 
 		}
 		handleHTTPForward(w, r, transport, onLog)
 	})
+	return handler, transport
 }
 
 func checkHTTPProxyAuth(headerVal string, auth ProxyAuth) bool {
@@ -200,8 +214,11 @@ type bufferedHijackConn struct {
 }
 
 func (b *bufferedHijackConn) Read(p []byte) (int, error) {
-	if b.br != nil && b.br.Buffered() > 0 {
-		return b.br.Read(p)
+	if b.br != nil {
+		if b.br.Buffered() > 0 {
+			return b.br.Read(p)
+		}
+		b.br = nil
 	}
 	return b.Conn.Read(p)
 }

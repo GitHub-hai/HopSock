@@ -527,3 +527,140 @@ func TestHTTPAndConnectMaxConnsLimitAndCloseTracking(t *testing.T) {
 		t.Fatal("expected hijacked CONNECT connection to close after srv.Close()")
 	}
 }
+
+type noCloseWriteConn struct {
+	net.Conn
+}
+
+func TestPeekConnReleasesPooledReaderAfterDrain(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	pc := newPeekConn(c2)
+	go func() {
+		_, _ = c1.Write([]byte("hello"))
+	}()
+
+	first, err := pc.Peek(1)
+	if err != nil || string(first) != "h" {
+		t.Fatalf("Peek(1) failed: %q err=%v", first, err)
+	}
+
+	buf1 := make([]byte, 5)
+	if _, err := io.ReadFull(pc, buf1); err != nil || string(buf1) != "hello" {
+		t.Fatalf("first read failed: %q err=%v", buf1, err)
+	}
+
+	go func() {
+		_, _ = c1.Write([]byte("world"))
+	}()
+
+	buf2 := make([]byte, 5)
+	if _, err := io.ReadFull(pc, buf2); err != nil || string(buf2) != "world" {
+		t.Fatalf("second read failed: %q err=%v", buf2, err)
+	}
+	if pc.r != nil {
+		t.Fatalf("expected peekConn.r to be released back to pool after buffer drain")
+	}
+}
+
+func newTCPPair(t *testing.T) (net.Conn, net.Conn) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen tcp pair: %v", err)
+	}
+	defer ln.Close()
+
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		c, _ := ln.Accept()
+		accepted <- c
+	}()
+
+	client, err := net.DialTimeout("tcp", ln.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial tcp pair: %v", err)
+	}
+	server := <-accepted
+	if server == nil {
+		_ = client.Close()
+		t.Fatal("accept tcp pair failed")
+	}
+	t.Cleanup(func() {
+		_ = client.Close()
+		_ = server.Close()
+	})
+	return client, server
+}
+
+func TestRelayHalfCloseAndErrorTeardown(t *testing.T) {
+	t.Run("HalfCloseAllowsReverseStream", func(t *testing.T) {
+		a1, a2 := newTCPPair(t)
+		b1, b2 := newTCPPair(t)
+
+		done := make(chan struct{})
+		go func() {
+			relay(a2, b1)
+			close(done)
+		}()
+
+		if _, err := io.WriteString(a1, "req"); err != nil {
+			t.Fatalf("write req: %v", err)
+		}
+		if err := a1.(*net.TCPConn).CloseWrite(); err != nil {
+			t.Fatalf("CloseWrite a1: %v", err)
+		}
+
+		gotReq, err := io.ReadAll(b2)
+		if err != nil || string(gotReq) != "req" {
+			t.Fatalf("expected req + EOF on b2, got %q err=%v", gotReq, err)
+		}
+
+		// Reverse side continues sending after brief delay
+		time.Sleep(50 * time.Millisecond)
+		if _, err := io.WriteString(b2, "resp"); err != nil {
+			t.Fatalf("write resp: %v", err)
+		}
+		_ = b2.Close()
+
+		gotResp, err := io.ReadAll(a1)
+		if err != nil || string(gotResp) != "resp" {
+			t.Fatalf("expected resp + EOF on a1, got %q err=%v", gotResp, err)
+		}
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("relay did not return after both sides finished")
+		}
+	})
+
+	t.Run("NoCloseWriteFallbackTimeout", func(t *testing.T) {
+		a1, a2 := newTCPPair(t)
+		b1, b2 := newTCPPair(t)
+
+		done := make(chan struct{})
+		go func() {
+			relayWithFallbackTimeout(a2, noCloseWriteConn{Conn: b1}, 60*time.Millisecond)
+			close(done)
+		}()
+
+		if _, err := io.WriteString(a1, "ping"); err != nil {
+			t.Fatalf("write ping: %v", err)
+		}
+		_ = a1.Close()
+
+		buf := make([]byte, 4)
+		if _, err := io.ReadFull(b2, buf); err != nil || string(buf) != "ping" {
+			t.Fatalf("read ping failed: %q err=%v", buf, err)
+		}
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("relayWithFallbackTimeout hung when target did not support CloseWrite")
+		}
+	})
+}

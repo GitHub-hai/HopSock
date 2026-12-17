@@ -21,7 +21,7 @@ const (
 	socks5AtypIPv6    = 0x04
 )
 
-func handleSOCKS5(ctx context.Context, conn *peekConn, dial DialFunc, onLog LogFunc, auth ProxyAuth) {
+func handleSOCKS5(ctx context.Context, conn net.Conn, dial DialFunc, onLog LogFunc, auth ProxyAuth) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 
@@ -147,7 +147,7 @@ func handleSOCKS5(ctx context.Context, conn *peekConn, dial DialFunc, onLog LogF
 	relay(conn, remote)
 }
 
-func verifySOCKS5UserPass(conn *peekConn, auth ProxyAuth) bool {
+func verifySOCKS5UserPass(conn net.Conn, auth ProxyAuth) bool {
 	var verLen [2]byte
 	if _, err := io.ReadFull(conn, verLen[:]); err != nil || verLen[0] != 0x01 {
 		_, _ = conn.Write([]byte{0x01, 0x01})

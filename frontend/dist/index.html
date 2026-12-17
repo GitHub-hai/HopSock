@@ -11,11 +11,8 @@
       document.documentElement.style.colorScheme = dark ? "dark" : "light";
     })();
   </script>
+  <link rel="stylesheet" href="assets/tailwind.css" />
   <link rel="stylesheet" href="assets/app.css" />
-  <script src="assets/vendor/tailwind-browser.js"></script>
-  <style type="text/tailwindcss">
-    @custom-variant dark (&:where(.dark, .dark *));
-  </style>
   <script defer src="assets/app.js"></script>
   <script defer src="assets/vendor/alpine.min.js"></script>
 </head>
@@ -599,8 +596,8 @@
                       :disabled="isLocked"
                       class="hop-input h-8 w-full cursor-pointer appearance-none rounded-lg px-2.5 pr-7 text-xs font-medium disabled:cursor-not-allowed"
                     >
-                      <option value="mixed" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100" x-text="t('protoMixed')"></option>
                       <option value="socks5" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">SOCKS5</option>
+                      <option value="mixed" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100" x-text="t('protoMixed')"></option>
                       <option value="http" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">HTTP</option>
                       <option value="socks4" class="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">SOCKS4</option>
                     </select>
@@ -1285,15 +1282,12 @@
       </div>
     </footer>
 
-    <!-- 已存常用节点悬浮选择器（fixed 定位避免被滚动容器裁切） -->
+    <!-- 已存常用节点悬浮选择器（fixed 定位避免被滚动容器裁切，懒挂载） -->
+    <template x-if="hostPickerHopIndex !== null">
     <div
-      x-show="hostPickerHopIndex !== null"
       @click.outside="closeHostPicker()"
       @keydown.escape.window="closeHostPicker()"
       :style="hostPickerStyle"
-      x-transition:enter="transition ease-out duration-120"
-      x-transition:enter-start="opacity-0 scale-95"
-      x-transition:enter-end="opacity-100 scale-100"
       class="fixed z-50 overflow-hidden rounded-xl border border-slate-200/95 bg-white/95 shadow-xl backdrop-blur-xl dark:border-white/15 dark:bg-slate-900/95 dark:shadow-2xl"
     >
       <div class="border-b border-slate-200/80 p-1.5 dark:border-white/[0.08]">
@@ -1363,18 +1357,13 @@
         </button>
       </div>
     </div>
+    </template>
 
-    <!-- 新版本确认弹窗 -->
+    <!-- 新版本确认弹窗（懒挂载） -->
+    <template x-if="updateModalOpen">
     <div
-      x-show="updateModalOpen"
       role="dialog"
       aria-modal="true"
-      x-transition:enter="transition ease-out duration-150"
-      x-transition:enter-start="opacity-0"
-      x-transition:enter-end="opacity-100"
-      x-transition:leave="transition ease-in duration-100"
-      x-transition:leave-start="opacity-100"
-      x-transition:leave-end="opacity-0"
       @keydown.escape.window="if (!updateApplying) closeUpdateModal()"
       @click.self="if (!updateApplying) closeUpdateModal()"
       class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm dark:bg-black/70"
@@ -1452,23 +1441,17 @@
         </div>
       </div>
     </div>
+    </template>
 
-    <!-- 端口监听失败 / 部分网卡监听提示模态框 -->
+    <!-- 端口监听失败 / 部分网卡监听提示模态框（懒挂载） -->
+    <template x-if="bindReportModal !== null">
     <div
-      x-show="bindReportModal !== null"
       role="dialog"
       aria-modal="true"
-      x-transition:enter="transition ease-out duration-150"
-      x-transition:enter-start="opacity-0"
-      x-transition:enter-end="opacity-100"
-      x-transition:leave="transition ease-in duration-100"
-      x-transition:leave-start="opacity-100"
-      x-transition:leave-end="opacity-0"
       @keydown.escape.window="if (bindReportModal !== null) closeBindReportModal()"
       @click.self="closeBindReportModal()"
       class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-3 backdrop-blur-sm dark:bg-black/70"
     >
-      <template x-if="bindReportModal">
         <div class="modal-surface flex max-h-[82vh] w-full max-w-[348px] flex-col overflow-hidden rounded-2xl">
           <!-- 顶部标题栏 -->
           <div class="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 px-3.5 py-2.5 dark:border-white/[0.08]">
@@ -1577,20 +1560,14 @@
             ></button>
           </div>
         </div>
-      </template>
     </div>
+    </template>
 
-    <!-- 关闭确认模态框（首次未设置 close_action 时弹出） -->
+    <!-- 关闭确认模态框（首次未设置 close_action 时弹出，懒挂载） -->
+    <template x-if="closeConfirmModalOpen">
     <div
-      x-show="closeConfirmModalOpen"
       role="dialog"
       aria-modal="true"
-      x-transition:enter="transition ease-out duration-150"
-      x-transition:enter-start="opacity-0"
-      x-transition:enter-end="opacity-100"
-      x-transition:leave="transition ease-in duration-100"
-      x-transition:leave-start="opacity-100"
-      x-transition:leave-end="opacity-0"
       @keydown.escape.window="if (closeConfirmModalOpen) cancelCloseConfirmModal()"
       @click.self="cancelCloseConfirmModal()"
       class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm dark:bg-black/70"
@@ -1651,18 +1628,13 @@
         <div class="text-center text-[10px] text-slate-500 dark:text-slate-400" x-text="t('closeConfirmHint')"></div>
       </div>
     </div>
+    </template>
 
-    <!-- SSH 跳板节点管理模态框 -->
+    <!-- SSH 跳板节点管理模态框（懒挂载） -->
+    <template x-if="hostManagerOpen">
     <div
-      x-show="hostManagerOpen"
       role="dialog"
       aria-modal="true"
-      x-transition:enter="transition ease-out duration-150"
-      x-transition:enter-start="opacity-0"
-      x-transition:enter-end="opacity-100"
-      x-transition:leave="transition ease-in duration-100"
-      x-transition:leave-start="opacity-100"
-      x-transition:leave-end="opacity-0"
       @keydown.escape.window="if (hostManagerOpen) closeHostManager()"
       @click.self="closeHostManager()"
       class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-3 backdrop-blur-sm dark:bg-black/70"
@@ -1963,23 +1935,17 @@
         </template>
       </div>
     </div>
+    </template>
 
-    <!-- 全局配置导入确认模态框 -->
+    <!-- 全局配置导入确认模态框（懒挂载） -->
+    <template x-if="importAllModalOpen && importAllPreview">
     <div
-      x-show="importAllModalOpen"
       role="dialog"
       aria-modal="true"
-      x-transition:enter="transition ease-out duration-150"
-      x-transition:enter-start="opacity-0"
-      x-transition:enter-end="opacity-100"
-      x-transition:leave="transition ease-in duration-100"
-      x-transition:leave-start="opacity-100"
-      x-transition:leave-end="opacity-0"
       @keydown.escape.window="if (importAllModalOpen && !importAllBusy) cancelImportAllModal()"
       @click.self="if (!importAllBusy) cancelImportAllModal()"
       class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm dark:bg-black/70"
     >
-      <template x-if="importAllPreview">
         <div class="modal-surface w-full max-w-[336px] rounded-2xl p-4 space-y-3">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
@@ -2048,8 +2014,8 @@
             ></button>
           </div>
         </div>
-      </template>
     </div>
+    </template>
   </div>
 </body>
 </html>

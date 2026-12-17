@@ -2,6 +2,7 @@ package main
 
 import (
 	"embed"
+	"runtime/debug"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -22,6 +23,7 @@ var (
 var assets embed.FS
 
 func main() {
+	debug.SetGCPercent(50)
 	if instLock := acquireSingleInstanceOrExit(); instLock != nil {
 		defer func() {
 			_ = instLock.Release()
@@ -61,7 +63,8 @@ func runApp(app *App) {
 			app,
 		},
 		Windows: &windows.Options{
-			Theme: windows.SystemDefault,
+			Theme:                windows.SystemDefault,
+			WebviewGpuIsDisabled: true,
 			CustomTheme: &windows.ThemeSettings{
 				DarkModeTitleBar:   windows.RGB(9, 13, 22),
 				DarkModeTitleText:  windows.RGB(248, 250, 252),

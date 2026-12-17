@@ -167,6 +167,8 @@ type App struct {
 	trayQuitItem     *systray.MenuItem
 	updating         atomic.Bool
 	windowReady       atomic.Bool
+	windowHidden      atomic.Bool
+	trimSeq           atomic.Uint64
 	isMaximized       atomic.Bool
 	latestReleaseURL  string
 	latestDownloadURL string
@@ -1477,13 +1479,15 @@ func (a *App) appendTunnelLog(inst *TunnelInstance, level, msg string) {
 	}
 
 	inst.mu.Lock()
-	inst.logs = append(inst.logs, entry)
-	if len(inst.logs) > 100 {
-		inst.logs = append([]LogEntry(nil), inst.logs[len(inst.logs)-100:]...)
+	if len(inst.logs) >= 100 {
+		copy(inst.logs, inst.logs[1:])
+		inst.logs[len(inst.logs)-1] = entry
+	} else {
+		inst.logs = append(inst.logs, entry)
 	}
 	inst.mu.Unlock()
 
-	if a.ctx != nil {
+	if a.ctx != nil && !a.windowHidden.Load() {
 		runtime.EventsEmit(a.ctx, "tunnel:log", entry)
 	}
 }
@@ -1496,22 +1500,24 @@ func (a *App) appendGlobalLog(level, msg string) {
 	}
 
 	a.mu.Lock()
-	a.globalLogs = append(a.globalLogs, entry)
-	if len(a.globalLogs) > 50 {
-		a.globalLogs = append([]LogEntry(nil), a.globalLogs[len(a.globalLogs)-50:]...)
+	if len(a.globalLogs) >= 50 {
+		copy(a.globalLogs, a.globalLogs[1:])
+		a.globalLogs[len(a.globalLogs)-1] = entry
+	} else {
+		a.globalLogs = append(a.globalLogs, entry)
 	}
 	a.mu.Unlock()
 }
 
 func (a *App) emitTunnelStatus(snap TunnelStatus) {
-	if a.ctx == nil {
+	if a.ctx == nil || a.windowHidden.Load() {
 		return
 	}
 	runtime.EventsEmit(a.ctx, "tunnel:status", snap)
 }
 
 func (a *App) emitGlobalStatus() {
-	if a.ctx == nil {
+	if a.ctx == nil || a.windowHidden.Load() {
 		return
 	}
 	runtime.EventsEmit(a.ctx, "global:status", a.GetAllStatus())

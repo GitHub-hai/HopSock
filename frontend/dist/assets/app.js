@@ -379,7 +379,7 @@ document.addEventListener("alpine:init", () => {
           name: "默认隧道",
           listenAddr: "127.0.0.1",
           listenPort: 10808,
-          protocol: "mixed",
+          protocol: "socks5",
           proxy_user: "",
           proxy_pass: "",
           hops: [
@@ -458,6 +458,9 @@ document.addEventListener("alpine:init", () => {
 
     async init() {
       this.bindSystemThemeListener();
+      document.addEventListener("visibilitychange", () => {
+        document.documentElement.classList.toggle("app-hidden", document.hidden);
+      });
       await this.loadInitialData();
       this.bindWindowResizeListener();
 
@@ -576,7 +579,7 @@ document.addEventListener("alpine:init", () => {
           name: typeof t.name === "string" ? t.name : "",
           listenAddr: t.listenAddr === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1",
           listenPort: Number(t.listenPort) || 10808,
-          protocol: t.protocol || "mixed",
+          protocol: t.protocol || "socks5",
           proxy_user: typeof t.proxy_user === "string" ? t.proxy_user : "",
           proxy_pass: typeof t.proxy_pass === "string" ? t.proxy_pass : "",
           hops,
@@ -632,7 +635,7 @@ document.addEventListener("alpine:init", () => {
         name: name || this.t("tunnelIndex", { index }),
         listenAddr: "127.0.0.1",
         listenPort: port || 10808,
-        protocol: "mixed",
+        protocol: "socks5",
         proxy_user: "",
         proxy_pass: "",
         hops: [this.createEmptyHop(1)],
@@ -658,7 +661,7 @@ document.addEventListener("alpine:init", () => {
         hopCount: 0,
         listenAddr: "",
         listenPort: 0,
-        protocol: "mixed",
+        protocol: "socks5",
         summary: "",
         lastError: "",
         latencyMs: -1,
@@ -764,17 +767,17 @@ document.addEventListener("alpine:init", () => {
       const ms = st ? st.latencyMs : -1;
       if (typeof ms !== "number" || ms < 0 || ms < 100) {
         return dark
-          ? "bg-emerald-400 ring-2 ring-emerald-400/25 status-breathe"
-          : "bg-emerald-500 ring-2 ring-emerald-500/20 status-breathe";
+          ? "bg-emerald-400 ring-2 ring-emerald-400/25"
+          : "bg-emerald-500 ring-2 ring-emerald-500/20";
       }
       if (ms <= 300) {
         return dark
-          ? "bg-amber-400 ring-2 ring-amber-400/25 status-breathe"
-          : "bg-amber-500 ring-2 ring-amber-500/20 status-breathe";
+          ? "bg-amber-400 ring-2 ring-amber-400/25"
+          : "bg-amber-500 ring-2 ring-amber-500/20";
       }
       return dark
-        ? "bg-rose-400 ring-2 ring-rose-400/25 status-breathe"
-        : "bg-rose-500 ring-2 ring-rose-500/20 status-breathe";
+        ? "bg-rose-400 ring-2 ring-rose-400/25"
+        : "bg-rose-500 ring-2 ring-rose-500/20";
     },
 
     isTunnelRunning(tunnelOrId) {
@@ -1317,7 +1320,7 @@ document.addEventListener("alpine:init", () => {
           name: (t.name || "").trim(),
           listenAddr: t.listenAddr === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1",
           listenPort: Math.max(1, Math.min(65535, parseInt(t.listenPort, 10) || 10808)),
-          protocol: t.protocol || "mixed",
+          protocol: t.protocol || "socks5",
           proxy_user: (t.proxy_user || "").trim(),
           proxy_pass: t.proxy_pass || "",
           hops: t.hops.map((h, i) => ({

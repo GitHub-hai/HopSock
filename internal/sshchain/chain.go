@@ -191,28 +191,10 @@ func handshakeSSH(ctx context.Context, rawConn net.Conn, addr string, cfg *ssh.C
 }
 
 func dialViaClient(ctx context.Context, client *ssh.Client, network, addr string) (net.Conn, error) {
-	type dialRes struct {
-		conn net.Conn
-		err  error
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	ch := make(chan dialRes, 1)
-	go func() {
-		conn, err := client.Dial(network, addr)
-		select {
-		case ch <- dialRes{conn: conn, err: err}:
-		default:
-			if conn != nil {
-				_ = conn.Close()
-			}
-		}
-	}()
-
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case res := <-ch:
-		return res.conn, res.err
-	}
+	return client.DialContext(ctx, network, addr)
 }
 
 func buildAuthMethods(hop config.HopConfig) ([]ssh.AuthMethod, error) {

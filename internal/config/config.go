@@ -201,7 +201,7 @@ func DefaultTunnel(index, port int) TunnelConfig {
 		Name:       name,
 		ListenAddr: "127.0.0.1",
 		ListenPort: port,
-		Protocol:   ProtoMixed,
+		Protocol:   ProtoSOCKS5,
 		Hops: []HopConfig{
 			{
 				ID:       fmt.Sprintf("hop-%d-1", index),
@@ -252,7 +252,7 @@ func (t *TunnelConfig) Normalize(fallbackIdx int) {
 	switch t.Protocol {
 	case ProtoMixed, ProtoSOCKS5, ProtoHTTP, ProtoSOCKS4:
 	default:
-		t.Protocol = ProtoMixed
+		t.Protocol = ProtoSOCKS5
 	}
 	t.ProxyUser = strings.TrimSpace(t.ProxyUser)
 

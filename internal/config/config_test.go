@@ -24,7 +24,7 @@ func TestLoadWithMigrationCreatesDefaultWhenMissing(t *testing.T) {
 	if len(cfg.Tunnels) != 1 || cfg.ActiveID != cfg.Tunnels[0].ID {
 		t.Fatalf("unexpected default config: %+v", cfg)
 	}
-	if cfg.Tunnels[0].ListenAddr != "127.0.0.1" || cfg.Tunnels[0].ListenPort != 10808 || cfg.Tunnels[0].Protocol != ProtoMixed {
+	if cfg.Tunnels[0].ListenAddr != "127.0.0.1" || cfg.Tunnels[0].ListenPort != 10808 || cfg.Tunnels[0].Protocol != ProtoSOCKS5 {
 		t.Fatalf("unexpected default tunnel: %+v", cfg.Tunnels[0])
 	}
 	if _, err := os.Stat(targetPath); err != nil {

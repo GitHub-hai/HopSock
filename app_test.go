@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
@@ -1056,4 +1057,43 @@ func TestGlobalImportMergeAndOverwriteLifecycle(t *testing.T) {
 	if !sawMergeLog || !sawOverwriteLog {
 		t.Fatalf("expected pure English [INFO] import logs, got %+v", gsOW.GlobalLogs)
 	}
+}
+
+func TestWindowHiddenSuppressesEventEmitWhileRecordingLogs(t *testing.T) {
+	a := NewApp()
+	a.ctx = context.Background()
+	tunCfg := config.TunnelConfig{
+		ID:         "t1",
+		Name:       "Demo",
+		ListenAddr: "127.0.0.1",
+		ListenPort: 10808,
+		Protocol:   config.ProtoMixed,
+	}
+	inst := newTunnelInstance(tunCfg)
+	a.mu.Lock()
+	a.cfg.Tunnels = []config.TunnelConfig{tunCfg}
+	a.instances["t1"] = inst
+	a.mu.Unlock()
+
+	a.windowHidden.Store(true)
+	// When windowHidden is true, runtime.EventsEmit must be skipped (otherwise context.Background() panics)
+	// while in-memory tunnel logs continue to be recorded.
+	a.appendTunnelLog(inst, "info", "Background heartbeat ok.")
+	inst.mu.Lock()
+	snap := inst.snapshotLocked()
+	inst.mu.Unlock()
+	a.emitTunnelStatus(snap)
+	a.emitGlobalStatus()
+
+	gs := a.GetAllStatus()
+	st, ok := gs.Tunnels["t1"]
+	if !ok {
+		t.Fatalf("expected t1 in GetAllStatus")
+	}
+	if len(st.Logs) != 1 || !strings.Contains(st.Logs[0].Message, "Background heartbeat ok.") {
+		t.Fatalf("expected log recorded while hidden, got %+v", st.Logs)
+	}
+
+	a.windowHidden.Store(false)
+	a.ctx = nil
 }

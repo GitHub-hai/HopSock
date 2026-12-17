@@ -63,7 +63,7 @@ Grab the prebuilt binary for your platform from [GitHub Releases](https://github
 
 ### 2. Configure a Multi-Hop Chain
 
-1. Select or create a tunnel tab at the top, set an optional label (e.g. `Production`), local listen port (e.g. `10808`), and protocol (`Mixed` recommended).
+1. Select or create a tunnel tab at the top, set an optional label (e.g. `Production`), local listen port (e.g. `10808`), and protocol (`SOCKS5` by default).
 2. Click **Add SSH Hop** under **SSH Hop Chain** and fill in host, SSH port, username, and password or private key path in traversal order (reorder hops anytime with the up/down arrows).
 3. Click **Start Proxy Tunnel**. Once the status bar turns emerald and shows the RTT badge, point your client to `127.0.0.1:10808`.
 

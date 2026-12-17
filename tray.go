@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/energye/systray"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -225,6 +226,8 @@ func (a *App) ShowMainWindow() {
 		return
 	}
 
+	a.windowHidden.Store(false)
+	a.trimSeq.Add(1)
 	runtime.WindowShow(a.ctx)
 	runtime.WindowUnminimise(a.ctx)
 
@@ -242,6 +245,7 @@ func (a *App) ShowMainWindow() {
 
 	runtime.WindowSetAlwaysOnTop(a.ctx, true)
 	runtime.WindowSetAlwaysOnTop(a.ctx, false)
+	a.emitGlobalStatus()
 }
 
 // MinimiseWindow 执行操作系统标准的窗口最小化（保留在任务栏 / 程序坞，不隐藏到托盘）。
@@ -250,6 +254,9 @@ func (a *App) MinimiseWindow() {
 		return
 	}
 	runtime.WindowMinimise(a.ctx)
+	a.scheduleBackgroundTrim(func() bool {
+		return a.ctx != nil && runtime.WindowIsMinimised(a.ctx)
+	})
 }
 
 // IsWindowMaximised 返回当前窗口是否处于纵向满高最大化状态。
@@ -343,7 +350,24 @@ func (a *App) HideToTray() {
 	if a.ctx == nil || a.isQuitting.Load() {
 		return
 	}
+	a.windowHidden.Store(true)
 	runtime.WindowHide(a.ctx)
+	a.scheduleBackgroundTrim(func() bool {
+		return a.windowHidden.Load()
+	})
+}
+
+func (a *App) scheduleBackgroundTrim(stillInactive func() bool) {
+	seq := a.trimSeq.Add(1)
+	go func() {
+		for _, wait := range []time.Duration{150 * time.Millisecond, 1850 * time.Millisecond} {
+			time.Sleep(wait)
+			if a.trimSeq.Load() != seq || a.isQuitting.Load() || !stillInactive() {
+				return
+			}
+			trimBackgroundMemory()
+		}
+	}()
 }
 
 // QuitApp 断开所有活跃隧道、保存配置并彻底退出 HopSock。

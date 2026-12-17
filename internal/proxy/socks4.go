@@ -16,7 +16,7 @@ const (
 	socks4Rejected   = 0x5B
 )
 
-func handleSOCKS4(ctx context.Context, conn *peekConn, dial DialFunc, onLog LogFunc, auth ProxyAuth) {
+func handleSOCKS4(ctx context.Context, conn net.Conn, dial DialFunc, onLog LogFunc, auth ProxyAuth) {
 	defer conn.Close()
 	if auth.Enabled() {
 		_, _ = conn.Write([]byte{0x00, socks4Rejected, 0, 0, 0, 0, 0, 0})

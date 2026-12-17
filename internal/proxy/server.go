@@ -52,10 +52,11 @@ type LogFunc func(level, msg string)
 
 // Server 管理本地多监听器代理、协议分流以及所有活跃连接的生命周期。
 type Server struct {
-	listeners  []net.Listener
-	httpLn     *chanListener
-	httpServer *http.Server
-	proto      config.ProtocolType
+	listeners     []net.Listener
+	httpLn        *chanListener
+	httpServer    *http.Server
+	httpTransport *http.Transport
+	proto         config.ProtocolType
 	auth       ProxyAuth
 	connSem    chan struct{}
 	lastLimitLog atomic.Int64
@@ -100,18 +101,20 @@ func StartWithOptions(listeners []net.Listener, proto config.ProtocolType, dial 
 
 	ctx, cancel := context.WithCancel(context.Background())
 	httpLn := newChanListener(listeners[0].Addr())
+	httpHandler, httpTransport := newHTTPHandler(ctx, dial, onLog, opts.Auth)
 	httpSrv := &http.Server{
-		Handler:           newHTTPHandler(ctx, dial, onLog, opts.Auth),
+		Handler:           httpHandler,
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 	}
 
 	s := &Server{
-		listeners:  listeners,
-		httpLn:     httpLn,
-		httpServer: httpSrv,
-		proto:      proto,
+		listeners:     listeners,
+		httpLn:        httpLn,
+		httpServer:    httpSrv,
+		httpTransport: httpTransport,
+		proto:         proto,
 		auth:       opts.Auth,
 		connSem:    make(chan struct{}, maxConns),
 		dial:       dial,
@@ -173,12 +176,6 @@ func (s *Server) acceptLoop(ln net.Listener) {
 			}
 			continue
 		}
-		if !s.trackConn(conn) {
-			<-s.connSem
-			_ = conn.Close()
-			return
-		}
-
 		tc := &trackedConn{Conn: conn}
 		tc.onClose = func() {
 			s.untrackConn(tc)
@@ -186,9 +183,7 @@ func (s *Server) acceptLoop(ln net.Listener) {
 			s.wg.Done()
 		}
 
-		// Replace map key from raw conn to tc before starting dispatch
 		s.mu.Lock()
-		delete(s.conns, conn)
 		if s.closed {
 			s.mu.Unlock()
 			<-s.connSem
@@ -196,9 +191,9 @@ func (s *Server) acceptLoop(ln net.Listener) {
 			return
 		}
 		s.conns[tc] = struct{}{}
+		s.wg.Add(2)
 		s.mu.Unlock()
 
-		s.wg.Add(2)
 		go func(c *trackedConn) {
 			defer s.wg.Done()
 			s.dispatch(c)
@@ -207,22 +202,23 @@ func (s *Server) acceptLoop(ln net.Listener) {
 }
 
 func (s *Server) dispatch(raw net.Conn) {
-	pc := newPeekConn(raw)
-
 	switch s.proto {
 	case config.ProtoSOCKS5:
-		handleSOCKS5(s.ctx, pc, s.dial, s.onLog, s.auth)
+		handleSOCKS5(s.ctx, raw, s.dial, s.onLog, s.auth)
 	case config.ProtoSOCKS4:
+		pc := newPeekConn(raw)
 		handleSOCKS4(s.ctx, pc, s.dial, s.onLog, s.auth)
 	case config.ProtoHTTP:
-		if !s.httpLn.Enqueue(pc) {
-			_ = pc.Close()
+		if !s.httpLn.Enqueue(raw) {
+			_ = raw.Close()
 		}
 	default: // Mixed: 根据首字节自动分流
+		pc := newPeekConn(raw)
 		_ = pc.SetReadDeadline(time.Now().Add(10 * time.Second))
 		first, err := pc.Peek(1)
 		_ = pc.SetReadDeadline(time.Time{})
 		if err != nil || len(first) == 0 {
+			pc.releaseReader()
 			_ = pc.Close()
 			return
 		}
@@ -237,16 +233,6 @@ func (s *Server) dispatch(raw net.Conn) {
 			}
 		}
 	}
-}
-
-func (s *Server) trackConn(c net.Conn) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return false
-	}
-	s.conns[c] = struct{}{}
-	return true
 }
 
 func (s *Server) untrackConn(c net.Conn) {
@@ -288,6 +274,9 @@ func (s *Server) Close() {
 		CloseListeners(s.listeners)
 		_ = s.httpLn.Close()
 		_ = s.httpServer.Close()
+		if s.httpTransport != nil {
+			s.httpTransport.CloseIdleConnections()
+		}
 
 		s.mu.Lock()
 		s.closed = true
